@@ -185,8 +185,10 @@ RULES: list[Rule] = [
     # "LORD's" (all-caps) -> "Yahuah's (LORD's)"
     Rule(
         name="LORD_possessive",
-        pattern=re.compile(rf"{LB}LORD(['’])s{RB}"),
-        replacement=r"Yahuah's (LORD\1s)",
+        # S531: the canon source prints the small-caps form "LORD’S" (capital S);
+        # the lowercase-only pattern missed all 108 of them.
+        pattern=re.compile(rf"{LB}LORD(['’])([sS]){RB}"),
+        replacement=r"Yahuah's (LORD\1\2)",
     ),
     # "Lord's" -> "Yahuah's (Lord's)"
     # The preserved-phrases pass stashes:
@@ -475,34 +477,52 @@ RULES: list[Rule] = [
     Rule(
         name="yahuah_yireh",
         pattern=re.compile(rf"{LB}Jehovah-jireh{RB}"),
-        replacement=r"Yahuah Yireh (Jehovah-jireh)",
+        replacement=r"Yahuah Yireh",
     ),
     # "Jehovah-nissi" (Exodus 17:15)
     Rule(
         name="yahuah_nissi",
         pattern=re.compile(rf"{LB}Jehovah-nissi{RB}"),
-        replacement=r"Yahuah Nissi (Jehovah-nissi)",
+        replacement=r"Yahuah Nissi",
     ),
     # "Jehovah-shalom" (Judges 6:24)
     Rule(
         name="yahuah_shalom",
         pattern=re.compile(rf"{LB}Jehovah-shalom{RB}"),
-        replacement=r"Yahuah Shalom (Jehovah-shalom)",
+        replacement=r"Yahuah Shalom",
     ),
 
     # === Adonai Yahuah (canon-only, requires <nd> preservation in re-parsed canon) ===
 
     # "the Lord GOD" / "the Lord GOD" (mixed-case Lord + small-caps GOD).
-    # In the current flattened canon parse this never fires because small-caps
-    # GOD is lost. After the Phase D re-parse with <nd> markers preserved,
-    # the canon's GOD will be distinguishable from God and this rule activates.
-    # Pattern: "Lord GOD" (mixed-case Lord + ALL CAPS GOD). The all-caps GOD
-    # is the textual signal for YHWH-in-Adonai-construction in the post-re-parse
-    # canon. This rule is dormant until that re-parse lands.
+    # Pattern: "Lord GOD" (mixed-case Lord + ALL CAPS GOD). parse_canon.py keeps
+    # the source's small caps as capitals (Session 55), so the all-caps GOD is
+    # the signal for YHWH in the Adonai construction. Live since that re-parse.
     Rule(
         name="adonai_yahuah",
         pattern=re.compile(rf"{LB}([Tt]he)\s+Lord\s+GOD{RB}"),
         replacement=r"Adonai Yahuah (\1 Lord GOD)",
+    ),
+
+    # S565 (2026-12-02, Yoshi's yes): "Lord GOD" with NO "the" in front — the
+    # prayers and cries ("O Lord GOD", "Ah, Lord GOD!", "Lord GOD, what wilt
+    # thou give me"). The rule above needs "the", so in these 27 verses
+    # Lord_mixed took "Lord" alone and left a bare small-caps GOD behind:
+    # "Yahuah (Lord) GOD". Hebrew is Adonai YHWH, same as "the Lord GOD".
+    # Must stay AFTER adonai_yahuah (so "the" is echoed when present) and
+    # BEFORE Lord_mixed.
+    Rule(
+        name="adonai_yahuah_bare",
+        pattern=re.compile(rf"{LB}Lord\s+GOD{RB}"),
+        replacement=r"Adonai Yahuah (Lord GOD)",
+    ),
+    # S565: "GOD the Lord" (Psalms 68:20, 109:21, 140:7, 141:8) — Hebrew is
+    # YHWH Adonai, the same two names in the other order. Was coming out
+    # "GOD Yahuah (Lord)".
+    Rule(
+        name="yahuah_adonai",
+        pattern=re.compile(rf"{LB}GOD\s+the\s+Lord{RB}"),
+        replacement=r"Yahuah Adonai (GOD the Lord)",
     ),
 
     # === El-compounds ===
@@ -798,9 +818,23 @@ ARTICLE_FIXUPS: list[Rule] = [
     # Handles both ASCII and typographic apostrophes in the parenthetical.
     Rule(
         name="the_yahuahs_possessive",
-        pattern=re.compile(rf"{LB}[Tt]he[ \t]+Yahuah(['’])s[ \t]+\((LORD|Lord|God)(['’])s\){RB}"),
-        replacement=r"Yahuah\1s (\2\3s)",
+        pattern=re.compile(rf"{LB}[Tt]he[ \t]+Yahuah(['’])s[ \t]+\((LORD|Lord|God)(['’])([sS])\){RB}"),
+        replacement=r"Yahuah\1s (\2\3\4)",
         note="KJV 'the LORD's' restores to 'Yahuah's' without leading article.",
+    ),
+    # S531 — bare JEHOVAH (Yoshi's S529 ruling: the word is gone everywhere,
+    # parentheses included). Runs last, after LORD_caps has fired.
+    # Isaiah 12:2, 26:4 "the LORD JEHOVAH" (Hebrew: Yah YHWH) -> "Yah Yahuah (LORD)"
+    Rule(
+        name="yah_yahuah_jehovah",
+        pattern=re.compile(rf"{LB}Yahuah \((LORD|Lord)\) JEHOVAH{RB}"),
+        replacement=r"Yah Yahuah (\1)",
+    ),
+    # Exodus 6:3, Psalm 83:18 "JEHOVAH" -> "Yahuah"
+    Rule(
+        name="jehovah_bare",
+        pattern=re.compile(rf"{LB}(?:JEHOVAH|Jehovah)(?!-){RB}"),
+        replacement=r"Yahuah",
     ),
 ]
 
@@ -850,6 +884,7 @@ _HEBREW_HEADS = [
     "Yahuah Nissi",
     "Yahuah Elohim",
     "Adonai Yahuah",
+    "Yahuah Adonai",   # S565 — "GOD the Lord" (Psalm 68:20 etc.)
     "Ruach HaKodesh",
     "Melek Tsadiq",
     "Sar Shalom",
@@ -1701,19 +1736,39 @@ SELF_TESTS: list[tuple[str, str, str]] = [
         "his name shall be called Yahuah Tsidkenu (THE LORD OUR RIGHTEOUSNESS)",
     ),
     (
+        "S531: small-caps possessive LORD’S (Lamentations 3:22)",
+        "It is of the LORD’S mercies that we are not consumed",
+        "It is of Yahuah's (LORD’S) mercies that we are not consumed",
+    ),
+    (
+        "S531: sentence-initial The LORD’S",
+        "The LORD’S throne is in heaven",
+        "Yahuah's (LORD’S) throne is in heaven",
+    ),
+    (
+        "S531: bare JEHOVAH (Exodus 6:3)",
+        "but by my name JEHOVAH was I not known to them",
+        "but by my name Yahuah was I not known to them",
+    ),
+    (
+        "S531: the LORD JEHOVAH (Isaiah 12:2) -> Yah Yahuah",
+        "for the LORD JEHOVAH is my strength and my song",
+        "for Yah Yahuah (LORD) is my strength and my song",
+    ),
+    (
         "Yahuah Yireh (Genesis 22:14)",
         "Abraham called the name of that place Jehovah-jireh",
-        "Abraham called the name of that place Yahuah Yireh (Jehovah-jireh)",
+        "Abraham called the name of that place Yahuah Yireh",
     ),
     (
         "Yahuah Nissi (Exodus 17:15) — Moses is translator's call, not pipeline-restored",
         "Moses built an altar and called the name of it Jehovah-nissi",
-        "Moses built an altar and called the name of it Yahuah Nissi (Jehovah-nissi)",
+        "Moses built an altar and called the name of it Yahuah Nissi",
     ),
     (
         "Yahuah Shalom (Judges 6:24)",
         "Gideon built an altar there and called it Jehovah-shalom",
-        "Gideon built an altar there and called it Yahuah Shalom (Jehovah-shalom)",
+        "Gideon built an altar there and called it Yahuah Shalom",
     ),
     (
         "Avi-ad (Isaiah 9:6)",
@@ -1744,6 +1799,179 @@ SELF_TESTS: list[tuple[str, str, str]] = [
         "no double-wrap: already-restored El Shaddai stays put",
         "I am the El Shaddai (God Almighty)",
         "I am the El Shaddai (God Almighty)",
+    ),
+    # === S565 (2026-12-02) — "Lord GOD" with no "the", and "GOD the Lord" ===
+    # Whole verses: input is the King James verse from the USFX source, expected is the
+    # verse as canon.json reads. A rebuild that undoes the fix fails here.
+    (
+        "S565 Genesis 15:2 — Adonai Yahuah (Lord GOD)",
+        "And Abram said, Lord GOD, what wilt thou give me, seeing I go childless, and the steward of my house is this Eliezer of Damascus?",
+        "And Abram said, Adonai Yahuah (Lord GOD), what wilt thou give me, seeing I go childless, and the steward of my house is this Eliezer of Damascus?",
+    ),
+    (
+        "S565 Genesis 15:8 — Adonai Yahuah (Lord GOD)",
+        "And he said, Lord GOD, whereby shall I know that I shall inherit it?",
+        "And he said, Adonai Yahuah (Lord GOD), whereby shall I know that I shall inherit it?",
+    ),
+    (
+        "S565 Deuteronomy 3:24 — Adonai Yahuah (Lord GOD)",
+        "O Lord GOD, thou hast begun to shew thy servant thy greatness, and thy mighty hand: for what God is there in heaven or in earth, that can do according to thy works, and according to thy might?",
+        "O Adonai Yahuah (Lord GOD), thou hast begun to shew thy servant thy greatness, and thy mighty hand: for what Elohim (God) is there in heaven or in earth, that can do according to thy works, and according to thy might?",
+    ),
+    (
+        "S565 Deuteronomy 9:26 — Adonai Yahuah (Lord GOD)",
+        "I prayed therefore unto the LORD, and said, O Lord GOD, destroy not thy people and thine inheritance, which thou hast redeemed through thy greatness, which thou hast brought forth out of Egypt with a mighty hand.",
+        "I prayed therefore unto Yahuah (LORD), and said, O Adonai Yahuah (Lord GOD), destroy not thy people and thine inheritance, which thou hast redeemed through thy greatness, which thou hast brought forth out of Egypt with a mighty hand.",
+    ),
+    (
+        "S565 Joshua 7:7 — Adonai Yahuah (Lord GOD)",
+        "And Joshua said, Alas, O Lord GOD, wherefore hast thou at all brought this people over Jordan, to deliver us into the hand of the Amorites, to destroy us? would to God we had been content, and dwelt on the other side Jordan!",
+        "And Joshua said, Alas, O Adonai Yahuah (Lord GOD), wherefore hast thou at all brought this people over Jordan, to deliver us into the hand of the Amorites, to destroy us? would to Elohim (God) we had been content, and dwelt on the other side Jordan!",
+    ),
+    (
+        "S565 Judges 6:22 — Adonai Yahuah (Lord GOD)",
+        "And when Gideon perceived that he was an angel of the LORD, Gideon said, Alas, O Lord GOD! for because I have seen an angel of the LORD face to face.",
+        "And when Gideon perceived that he was an angel of Yahuah (LORD), Gideon said, Alas, O Adonai Yahuah (Lord GOD)! for because I have seen an angel of Yahuah (LORD) face to face.",
+    ),
+    (
+        "S565 Judges 16:28 — Adonai Yahuah (Lord GOD)",
+        "And Samson called unto the LORD, and said, O Lord GOD, remember me, I pray thee, and strengthen me, I pray thee, only this once, O God, that I may be at once avenged of the Philistines for my two eyes.",
+        "And Samson called unto Yahuah (LORD), and said, O Adonai Yahuah (Lord GOD), remember me, I pray thee, and strengthen me, I pray thee, only this once, O Elohim (God), that I may be at once avenged of the Philistines for my two eyes.",
+    ),
+    (
+        "S565 2 Samuel 7:18 — Adonai Yahuah (Lord GOD)",
+        "Then went king David in, and sat before the LORD, and he said, Who am I, O Lord GOD? and what is my house, that thou hast brought me hitherto?",
+        "Then went king David in, and sat before Yahuah (LORD), and he said, Who am I, O Adonai Yahuah (Lord GOD)? and what is my house, that thou hast brought me hitherto?",
+    ),
+    (
+        "S565 2 Samuel 7:19 — Adonai Yahuah (Lord GOD)",
+        "And this was yet a small thing in thy sight, O Lord GOD; but thou hast spoken also of thy servant’s house for a great while to come. And is this the manner of man, O Lord GOD?",
+        "And this was yet a small thing in thy sight, O Adonai Yahuah (Lord GOD); but thou hast spoken also of thy servant’s house for a great while to come. And is this the manner of man, O Adonai Yahuah (Lord GOD)?",
+    ),
+    (
+        "S565 2 Samuel 7:20 — Adonai Yahuah (Lord GOD)",
+        "And what can David say more unto thee? for thou, Lord GOD, knowest thy servant.",
+        "And what can David say more unto thee? for thou, Adonai Yahuah (Lord GOD), knowest thy servant.",
+    ),
+    (
+        "S565 2 Samuel 7:28 — Adonai Yahuah (Lord GOD)",
+        "And now, O Lord GOD, thou art that God, and thy words be true, and thou hast promised this goodness unto thy servant:",
+        "And now, O Adonai Yahuah (Lord GOD), thou art that Elohim (God), and thy words be true, and thou hast promised this goodness unto thy servant:",
+    ),
+    (
+        "S565 2 Samuel 7:29 — Adonai Yahuah (Lord GOD)",
+        "Therefore now let it please thee to bless the house of thy servant, that it may continue for ever before thee: for thou, O Lord GOD, hast spoken it: and with thy blessing let the house of thy servant be blessed for ever.",
+        "Therefore now let it please thee to bless the house of thy servant, that it may continue for ever before thee: for thou, O Adonai Yahuah (Lord GOD), hast spoken it: and with thy blessing let the house of thy servant be blessed for ever.",
+    ),
+    (
+        "S565 1 Kings 8:53 — Adonai Yahuah (Lord GOD)",
+        "For thou didst separate them from among all the people of the earth, to be thine inheritance, as thou spakest by the hand of Moses thy servant, when thou broughtest our fathers out of Egypt, O Lord GOD.",
+        "For thou didst separate them from among all the people of the earth, to be thine inheritance, as thou spakest by the hand of Moses thy servant, when thou broughtest our fathers out of Egypt, O Adonai Yahuah (Lord GOD).",
+    ),
+    (
+        "S565 Psalms 69:6 — Adonai Yahuah (Lord GOD)",
+        "Let not them that wait on thee, O Lord GOD of hosts, be ashamed for my sake: let not those that seek thee be confounded for my sake, O God of Israel.",
+        "Let not them that wait on thee, O Adonai Yahuah (Lord GOD) of hosts, be ashamed for my sake: let not those that seek thee be confounded for my sake, O Elohim (God) of Yashar'el (Israel).",
+    ),
+    (
+        "S565 Psalms 71:5 — Adonai Yahuah (Lord GOD)",
+        "For thou art my hope, O Lord GOD: thou art my trust from my youth.",
+        "For thou art my hope, O Adonai Yahuah (Lord GOD): thou art my trust from my youth.",
+    ),
+    (
+        "S565 Jeremiah 1:6 — Adonai Yahuah (Lord GOD)",
+        "Then said I, Ah, Lord GOD! behold, I cannot speak: for I am a child.",
+        "Then said I, Ah, Adonai Yahuah (Lord GOD)! behold, I cannot speak: for I am a child.",
+    ),
+    (
+        "S565 Jeremiah 4:10 — Adonai Yahuah (Lord GOD)",
+        "Then said I, Ah, Lord GOD! surely thou hast greatly deceived this people and Jerusalem, saying, Ye shall have peace; whereas the sword reacheth unto the soul.",
+        "Then said I, Ah, Adonai Yahuah (Lord GOD)! surely thou hast greatly deceived this people and Jerusalem, saying, Ye shall have peace; whereas the sword reacheth unto the soul.",
+    ),
+    (
+        "S565 Jeremiah 14:13 — Adonai Yahuah (Lord GOD)",
+        "Then said I, Ah, Lord GOD! behold, the prophets say unto them, Ye shall not see the sword, neither shall ye have famine; but I will give you assured peace in this place.",
+        "Then said I, Ah, Adonai Yahuah (Lord GOD)! behold, the prophets say unto them, Ye shall not see the sword, neither shall ye have famine; but I will give you assured peace in this place.",
+    ),
+    (
+        "S565 Jeremiah 32:17 — Adonai Yahuah (Lord GOD)",
+        "Ah Lord GOD! behold, thou hast made the heaven and the earth by thy great power and stretched out arm, and there is nothing too hard for thee:",
+        "Ah Adonai Yahuah (Lord GOD)! behold, thou hast made the heaven and the earth by thy great power and stretched out arm, and there is nothing too hard for thee:",
+    ),
+    (
+        "S565 Jeremiah 32:25 — Adonai Yahuah (Lord GOD)",
+        "And thou hast said unto me, O Lord GOD, Buy thee the field for money, and take witnesses; for the city is given into the hand of the Chaldeans.",
+        "And thou hast said unto me, O Adonai Yahuah (Lord GOD), Buy thee the field for money, and take witnesses; for the city is given into the hand of the Chaldeans.",
+    ),
+    (
+        "S565 Ezekiel 4:14 — Adonai Yahuah (Lord GOD)",
+        "Then said I, Ah Lord GOD! behold, my soul hath not been polluted: for from my youth up even till now have I not eaten of that which dieth of itself, or is torn in pieces; neither came there abominable flesh into my mouth.",
+        "Then said I, Ah Adonai Yahuah (Lord GOD)! behold, my soul hath not been polluted: for from my youth up even till now have I not eaten of that which dieth of itself, or is torn in pieces; neither came there abominable flesh into my mouth.",
+    ),
+    (
+        "S565 Ezekiel 9:8 — Adonai Yahuah (Lord GOD)",
+        "And it came to pass, while they were slaying them, and I was left, that I fell upon my face, and cried, and said, Ah Lord GOD! wilt thou destroy all the residue of Israel in thy pouring out of thy fury upon Jerusalem?",
+        "And it came to pass, while they were slaying them, and I was left, that I fell upon my face, and cried, and said, Ah Adonai Yahuah (Lord GOD)! wilt thou destroy all the residue of Yashar'el (Israel) in thy pouring out of thy fury upon Jerusalem?",
+    ),
+    (
+        "S565 Ezekiel 11:13 — Adonai Yahuah (Lord GOD)",
+        "And it came to pass, when I prophesied, that Pelatiah the son of Benaiah died. Then fell I down upon my face, and cried with a loud voice, and said, Ah Lord GOD! wilt thou make a full end of the remnant of Israel?",
+        "And it came to pass, when I prophesied, that Pelatiah the son of Benaiah died. Then fell I down upon my face, and cried with a loud voice, and said, Ah Adonai Yahuah (Lord GOD)! wilt thou make a full end of the remnant of Yashar'el (Israel)?",
+    ),
+    (
+        "S565 Ezekiel 20:49 — Adonai Yahuah (Lord GOD)",
+        "Then said I, Ah Lord GOD! they say of me, Doth he not speak parables?",
+        "Then said I, Ah Adonai Yahuah (Lord GOD)! they say of me, Doth he not speak parables?",
+    ),
+    (
+        "S565 Ezekiel 37:3 — Adonai Yahuah (Lord GOD)",
+        "And he said unto me, Son of man, can these bones live? And I answered, O Lord GOD, thou knowest.",
+        "And he said unto me, Son of Adam, can these bones live? And I answered, O Adonai Yahuah (Lord GOD), thou knowest.",
+    ),
+    (
+        "S565 Amos 7:2 — Adonai Yahuah (Lord GOD)",
+        "And it came to pass, that when they had made an end of eating the grass of the land, then I said, O Lord GOD, forgive, I beseech thee: by whom shall Jacob arise? for he is small.",
+        "And it came to pass, that when they had made an end of eating the grass of the land, then I said, O Adonai Yahuah (Lord GOD), forgive, I beseech thee: by whom shall Jacob arise? for he is small.",
+    ),
+    (
+        "S565 Amos 7:5 — Adonai Yahuah (Lord GOD)",
+        "Then said I, O Lord GOD, cease, I beseech thee: by whom shall Jacob arise? for he is small.",
+        "Then said I, O Adonai Yahuah (Lord GOD), cease, I beseech thee: by whom shall Jacob arise? for he is small.",
+    ),
+    (
+        "S565 Psalms 68:20 — Yahuah Adonai (GOD the Lord)",
+        "He that is our God is the God of salvation; and unto GOD the Lord belong the issues from death.",
+        "He that is our Elohim (God) is the Elohim (God) of salvation; and unto Yahuah Adonai (GOD the Lord) belong the issues from death.",
+    ),
+    (
+        "S565 Psalms 109:21 — Yahuah Adonai (GOD the Lord)",
+        "But do thou for me, O GOD the Lord, for thy name’s sake: because thy mercy is good, deliver thou me.",
+        "But do thou for me, O Yahuah Adonai (GOD the Lord), for thy name’s sake: because thy mercy is good, deliver thou me.",
+    ),
+    (
+        "S565 Psalms 140:7 — Yahuah Adonai (GOD the Lord)",
+        "O GOD the Lord, the strength of my salvation, thou hast covered my head in the day of battle.",
+        "O Yahuah Adonai (GOD the Lord), the strength of my salvation, thou hast covered my head in the day of battle.",
+    ),
+    (
+        "S565 Psalms 141:8 — Yahuah Adonai (GOD the Lord)",
+        "But mine eyes are unto thee, O GOD the Lord: in thee is my trust; leave not my soul destitute.",
+        "But mine eyes are unto thee, O Yahuah Adonai (GOD the Lord): in thee is my trust; leave not my soul destitute.",
+    ),
+    (
+        "S565 the Lord GOD still echoes its article (Ezekiel 37:5)",
+        "Thus saith the Lord GOD unto these bones",
+        "Thus saith Adonai Yahuah (the Lord GOD) unto these bones",
+    ),
+    (
+        "S565 idempotent: Adonai Yahuah (Lord GOD) stays put",
+        "And I answered, O Adonai Yahuah (Lord GOD), thou knowest.",
+        "And I answered, O Adonai Yahuah (Lord GOD), thou knowest.",
+    ),
+    (
+        "S565 idempotent: Yahuah Adonai (GOD the Lord) stays put",
+        "O Yahuah Adonai (GOD the Lord), the strength of my salvation",
+        "O Yahuah Adonai (GOD the Lord), the strength of my salvation",
     ),
 ]
 
