@@ -1,24 +1,20 @@
 /**
- * SigninReminderModal — the SOFT, recurring, dismissible sign-in nudge.
+ * SigninReminderModal — the ACCOUNT LANDING PAGE (S576).
  *
- * compliance/account-gate build (SOFT version). Shows on every app open while
- * the partner is signed OUT, encouraging (never forcing) them to sign in or
- * create a free account. Anonymous users keep full reader access — this is a
- * dismissible sheet with a prominent "Maybe later," not a wall.
+ * Yoshi, Dec 3 2026 (3:43–3:44 PM): on every open while signed out, a landing
+ * page of its OWN comes FIRST, before the sacred-name box. It says why you need
+ * an account, that every feature is free for 7 days when you create one, no
+ * credit card required, and what those features are. Buttons: Create free
+ * account / Sign in / Maybe later. A "Create free account" button stays on the
+ * reader's top bar for a signed-out reader who closes it (see App.tsx).
  *
- * Why this exists / relationship to the old once-ever ask: the S174
- * SacredNameWelcomeModal step-2 sign-in ask fired exactly once per device
- * (lib/signinAsk.ts flag) and never repeated. This component is the recurring
- * replacement — cadence lives in lib/signin-reminder.ts (one tunable constant).
+ * Order in one open: this page → (closed) → onDone() → App lets the sacred-name
+ * box mount (if that choice was never made). Never twice in one open: the
+ * per-launch session flag in lib/signin-reminder.ts.
  *
- * Visibility rules (all must hold to show):
- *   - not on the auth surfaces themselves (/sign-in, /auth-callback)
- *   - the welcome modal isn't currently up (one ask at a time)
- *   - the partner is signed OUT (hasJwtCookie(), after the native token load)
- *   - the cadence allows it (shouldShowSigninReminder(): once per launch by default)
- *
- * Self-contained: it owns its async auth check and its own open state, so App
- * can mount it unconditionally next to the welcome modal.
+ * Shows when: signed OUT (after the native token load), not on /sign-in or
+ * /auth-callback, and not yet shown this launch. Otherwise it calls onDone()
+ * at once so the sacred-name box is not held back.
  */
 
 import { useEffect, useState } from "react";
@@ -27,112 +23,112 @@ import { loadStoredNativeToken } from "../lib/native-auth";
 import {
   shouldShowSigninReminder,
   markSigninReminderShown,
-  REMINDER_DELAY_SECONDS,
-  FIRST_LAUNCH_DELAY_SECONDS,
-  isFirstLaunch,
 } from "../lib/signin-reminder";
 
 function isAuthSurface(pathname: string): boolean {
-  return (
-    pathname === "/sign-in" ||
-    pathname.startsWith("/sign-in") ||
-    pathname === "/auth-callback" ||
-    pathname.startsWith("/auth-callback")
-  );
+  return pathname.startsWith("/sign-in") || pathname.startsWith("/auth-callback");
 }
+
+const FEATURES: { title: string; text: string }[] = [
+  { title: "Your place, on every device", text: "Pick up where you left off on your phone, tablet or the web." },
+  { title: "Notes, highlights and bookmarks", text: "12 highlight colors with your own meanings, notes on any verse, bookmarks and a journal — saved to your account, never lost when you change phones." },
+  { title: "Every chapter read aloud", text: "Natural-voice audio of every chapter in full." },
+  { title: "The whole restored library", text: "The Apocrypha, Enoch, Jubilees, Jasher and the other books the canon left out, with the restored names." },
+  { title: "Study notes and cross-references", text: "Chapter commentary and cross-reference threads that tie each passage back to its source." },
+];
 
 export default function SigninReminderModal({
   pathname,
-  welcomeOpen,
+  onDone,
 }: {
   pathname: string;
-  welcomeOpen: boolean;
+  onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    // Don't compete with the first-run welcome modal, and don't nag on the
-    // auth screens themselves.
-    if (welcomeOpen || isAuthSurface(pathname)) return;
-
+    if (isAuthSurface(pathname)) { onDone(); return; }
     let cancelled = false;
-    let timer: number | undefined;
-    // Resolve the session signal first. On native the token lives in
-    // Capacitor Preferences (async); on web this is an immediate no-op and
-    // hasJwtCookie() reads the cookie synchronously.
     void loadStoredNativeToken().then(() => {
       if (cancelled) return;
-      if (hasJwtCookie()) return; // signed in → never show
-      if (!shouldShowSigninReminder()) return; // cadence says not now
-      // S430 — let the partner read first; the ask arrives after a pause.
-      timer = window.setTimeout(() => {
-        if (cancelled) return;
-        markSigninReminderShown();
-        setOpen(true);
-      }, (isFirstLaunch() ? FIRST_LAUNCH_DELAY_SECONDS : REMINDER_DELAY_SECONDS) * 1000);
+      if (hasJwtCookie() || !shouldShowSigninReminder()) { onDone(); return; }
+      markSigninReminderShown();
+      setOpen(true);
     });
-    return () => {
-      cancelled = true;
-      if (timer) window.clearTimeout(timer);
-    };
-    // Evaluate per mount (per launch / full navigation), and again when the
-    // first-run welcome closes (S572: so the first launch gets the ask).
+    return () => { cancelled = true; };
+    // Once per mount (per launch / full navigation).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [welcomeOpen]);
+  }, []);
 
   if (!open) return null;
 
-  const goSignIn = () => {
-    if (typeof window !== "undefined") window.location.assign("/sign-in");
-  };
-  const goCreate = () => {
-    // The /sign-in screen surfaces both Log In and Create Account; intent hint
-    // lets it foreground the create path.
-    if (typeof window !== "undefined")
-      window.location.assign("/sign-in?intent=create");
-  };
+  const go = (url: string) => { if (typeof window !== "undefined") window.location.assign(url); };
+  const later = () => { setOpen(false); onDone(); };
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-labelledby="signinReminderTitle"
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+      aria-labelledby="accountLandingTitle"
+      className="fixed inset-0 z-[110] overflow-y-auto overflow-x-hidden bg-[var(--reader-bg)]"
     >
-      <div className="w-full max-w-md rounded-t-2xl border border-[var(--reader-rule)] bg-[var(--reader-bg)] p-6 shadow-xl sm:rounded-2xl">
-        <h2
-          id="signinReminderTitle"
-          className="text-xl font-semibold tracking-tight text-[var(--reader-text)]"
+      <div className="mx-auto flex min-h-full w-full max-w-md flex-col px-6 pb-8 pt-[max(2rem,env(safe-area-inset-top))]">
+        <p className="text-center font-sans text-xs uppercase tracking-widest text-[var(--reader-muted)]">
+          Remnant of Promise · Study Bible
+        </p>
+        <h1
+          id="accountLandingTitle"
+          className="mt-4 text-center text-2xl font-semibold tracking-tight text-[var(--reader-text)]"
         >
-          Keep your place — for free
-        </h2>
-
-        {/* Warm, benefit-first disclaimer (kept from the gate copy). */}
+          Make a free account and keep everything
+        </h1>
         <p className="mt-3 text-base leading-relaxed text-[var(--reader-text)]">
-          A free account saves your work — your notes, highlights, bookmarks, and
-          the place you left off — and carries it with you across your phone,
-          tablet, and the web. Sign in on any device and everything is right
-          where you left it. Reading stays free either way.
+          Without an account, your place, notes, highlights and bookmarks live only on
+          this device, and they are gone if you reinstall or change phones. With a free
+          account they are saved and waiting for you on every device you read on.
+        </p>
+
+        <p className="mt-5 rounded-md border border-[var(--reader-accent)] px-3 py-3 text-center font-sans text-base font-semibold text-[var(--reader-text)]">
+          Every feature is free for 7 days when you create your account.
+          <span className="mt-1 block text-sm font-normal text-[var(--reader-muted)]">
+            No credit card required.
+          </span>
+        </p>
+
+        <ul className="mt-5 space-y-3">
+          {FEATURES.map((f) => (
+            <li key={f.title} className="flex gap-3">
+              <span aria-hidden="true" className="mt-0.5 text-[var(--reader-accent)]">✦</span>
+              <span className="text-sm leading-relaxed text-[var(--reader-text)]">
+                <span className="font-semibold">{f.title}.</span>{" "}
+                <span className="text-[var(--reader-muted)]">{f.text}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-4 text-center text-sm text-[var(--reader-muted)]">
+          Reading the Bible stays free either way.
         </p>
 
         <div className="mt-6 flex flex-col gap-3">
           <button
             type="button"
-            onClick={goCreate}
-            className="inline-flex items-center justify-center rounded border border-[var(--reader-text)] bg-[var(--reader-text)] px-4 py-2.5 text-base font-medium text-[var(--reader-bg)] hover:opacity-90"
+            onClick={() => go("/sign-in?intent=create")}
+            className="inline-flex items-center justify-center rounded border border-[var(--reader-text)] bg-[var(--reader-text)] px-4 py-3 text-base font-semibold text-[var(--reader-bg)] hover:opacity-90"
           >
             Create free account
           </button>
           <button
             type="button"
-            onClick={goSignIn}
-            className="inline-flex items-center justify-center rounded border border-[var(--reader-text)] bg-transparent px-4 py-2.5 text-base font-medium text-[var(--reader-text)] hover:opacity-90"
+            onClick={() => go("/sign-in")}
+            className="inline-flex flex-col items-center justify-center rounded border border-[var(--reader-text)] bg-transparent px-4 py-2.5 text-base font-medium text-[var(--reader-text)] hover:opacity-90"
           >
             Sign in
+            <span className="text-xs font-normal text-[var(--reader-muted)]">I already have an account</span>
           </button>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={later}
             className="mt-1 inline-flex items-center justify-center px-4 py-2 text-sm text-[var(--reader-muted)] hover:underline"
           >
             Maybe later

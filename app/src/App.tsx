@@ -464,6 +464,9 @@ export default function App() {
   // internally after that. Computed via useState initializer (same
   // single-call semantics) so we don't re-evaluate on every render.
   // S430 — always the mask step; the sign-in step is retired here.
+  // S576 — the account landing page comes FIRST in an open; the sacred-name
+  // box waits until it is closed (or found not needed).
+  const [landingDone, setLandingDone] = useState(false);
   const [welcomeInitialStep] = useState<"mask" | "signin">(() => "mask");
 
   // S127 W7 — preload + img.decode() the share-card brand-mark at app
@@ -546,13 +549,13 @@ export default function App() {
   // when its per-launch cadence says not now (see lib/signin-reminder.ts).
   const welcomeModal = (
     <>
-      {welcomeOpen ? (
+      {welcomeOpen && landingDone ? (
         <SacredNameWelcomeModal
           onClose={() => setWelcomeOpen(false)}
           initialStep={welcomeInitialStep}
         />
       ) : null}
-      <SigninReminderModal pathname={pathname} welcomeOpen={welcomeOpen} />
+      <SigninReminderModal pathname={pathname} onDone={() => setLandingDone(true)} />
     </>
   );
 
@@ -664,9 +667,9 @@ export default function App() {
     return <>{welcomeModal}<Landing /></>;
   }
   if (pathname === "/read" || pathname.startsWith("/read")) {
-    return <>{welcomeModal}<Reader welcomeOpen={welcomeOpen} /></>;
+    return <>{welcomeModal}<Reader welcomeOpen={welcomeOpen || !landingDone} /></>;
   }
-  return <>{welcomeModal}<Reader welcomeOpen={welcomeOpen} /></>;
+  return <>{welcomeModal}<Reader welcomeOpen={welcomeOpen || !landingDone} /></>;
 }
 
 /**
@@ -711,6 +714,13 @@ function readReaderDeepLink(): { book: string; chapter: number } | null {
 // itself (so it can gate on reader dwell / chapter change); App passes
 // welcomeOpen through so the banner still yields to the welcome modal.
 function Reader({ welcomeOpen }: { welcomeOpen: boolean }) {
+  // S576 — signed-out flag for the top-bar "Create free account" button.
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void loadStoredNativeToken().then(() => { if (live) setSignedOut(!hasJwtCookie()); });
+    return () => { live = false; };
+  }, []);
   const [books, setBooks] = useState<BookSummary[]>([]);
   const [booksError, setBooksError] = useState<string | null>(null);
 
@@ -3232,6 +3242,21 @@ function Reader({ welcomeOpen }: { welcomeOpen: boolean }) {
             </button>
           </div>
         </div>
+
+        {/* S576 — stays on the top bar for a signed-out reader who closed
+            the account landing page; its own line so the toolbar fits a phone. */}
+        {signedOut && (
+          <a
+            href="/sign-in?intent=create"
+            onClick={closeChromeMenu}
+            aria-label="Create free account"
+            title="Create free account — every feature free for 7 days"
+            className="chrome-metal chrome-metal-emerald mt-3 flex w-full justify-center"
+          >
+            <span aria-hidden="true">✚</span>
+            <span>Create free account · 7 days free</span>
+          </a>
+        )}
 
         {chromeMenuOpen && (
           <div
