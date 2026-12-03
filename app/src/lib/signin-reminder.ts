@@ -41,6 +41,13 @@ const LAST_SHOWN_KEY = "rop_signin_reminder_last_shown_at";
 const LAUNCH_COUNT_KEY = "rop_launch_count";
 /** Seconds of reading before the reminder may appear in a launch (S430). */
 export const REMINDER_DELAY_SECONDS = 45;
+/** Seconds after the sacred-name choice before the ask on the FIRST launch (S572). */
+export const FIRST_LAUNCH_DELAY_SECONDS = 4;
+
+/** True on the very first open of the app on this device (call after shouldShowSigninReminder). */
+export function isFirstLaunch(): boolean {
+  return Number(safeLocalGet(LAUNCH_COUNT_KEY) ?? "0") <= 1;
+}
 
 function safeSessionGet(key: string): string | null {
   try {
@@ -74,7 +81,11 @@ export function shouldShowSigninReminder(): boolean {
       window.localStorage.setItem(LAUNCH_COUNT_KEY, String(n));
       window.sessionStorage.setItem("rop_launch_counted", "1");
     }
-    if (Number(safeLocalGet(LAUNCH_COUNT_KEY) ?? "0") <= 1) return false;
+    // S572 (Yoshi, Dec 3 2026) — the first launch is NO LONGER skipped. He
+    // put the app on a new man's phone and "there was no prompt to create
+    // free account i had to find the sign in". The ask now comes on the first
+    // open too, a few seconds after the sacred-name choice (see
+    // FIRST_LAUNCH_DELAY_SECONDS); it is still one tap to dismiss.
   } catch {
     return false;
   }

@@ -28,6 +28,8 @@ import {
   shouldShowSigninReminder,
   markSigninReminderShown,
   REMINDER_DELAY_SECONDS,
+  FIRST_LAUNCH_DELAY_SECONDS,
+  isFirstLaunch,
 } from "../lib/signin-reminder";
 
 function isAuthSurface(pathname: string): boolean {
@@ -67,15 +69,16 @@ export default function SigninReminderModal({
         if (cancelled) return;
         markSigninReminderShown();
         setOpen(true);
-      }, REMINDER_DELAY_SECONDS * 1000);
+      }, (isFirstLaunch() ? FIRST_LAUNCH_DELAY_SECONDS : REMINDER_DELAY_SECONDS) * 1000);
     });
     return () => {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-    // Evaluate once per mount; mount happens per launch / full navigation.
+    // Evaluate per mount (per launch / full navigation), and again when the
+    // first-run welcome closes (S572: so the first launch gets the ask).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [welcomeOpen]);
 
   if (!open) return null;
 
