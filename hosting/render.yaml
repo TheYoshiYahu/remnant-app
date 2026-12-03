@@ -94,7 +94,11 @@ services:
         # violation and the reader fails with "Error loading books"
         # for anonymous users. Adding the origin is purely additive —
         # zero impact on existing browser / PWA partners.
-        value: https://bible.remnantofpromise.org,https://remnantofpromise.org,https://walk.remnantofpromise.org,http://localhost:5173,https://localhost
+        # S572 — `capacitor://localhost` added for the iPhone app. With
+        # server.url gone (S470) the iOS shell serves its own pages from
+        # capacitor://localhost; without this origin every request the
+        # iPhone app makes is refused and it shows no text even online.
+        value: https://bible.remnantofpromise.org,https://remnantofpromise.org,https://walk.remnantofpromise.org,http://localhost:5173,https://localhost,capacitor://localhost
       - key: JWT_SECRET
         # Shared secret with WordPress's JWT_AUTH_SECRET_KEY in wp-config.php.
         # Set manually in the Render dashboard (Web Service → Environment).

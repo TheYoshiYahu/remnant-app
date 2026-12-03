@@ -36,12 +36,12 @@ export interface RecordedVoice extends TTSVoice {
 
 /** Display name → recorded voice. Order = picker order; first is the default. */
 export const RECORDED_VOICES: RecordedVoice[] = [
-  // S473 — Michael removed (Yoshi 2026-10-26). Olivia is the default until his replacement is recorded.
+  // S572 (Yoshi, Dec 3 2026) — only the two voices that are fully recorded are
+  // offered: Olivia and Sky (2,270 chapters each). George and Ivan were never
+  // recorded past a few chapters; picking one played Olivia or Sky under his
+  // name. Michael was removed in S473. Olivia is the default.
   { id: "af_heart", name: "Olivia · Natural voice (female)", lang: "en-US", default: true, localService: false },
-  { id: "bm_george", name: "George · Natural voice (British)", lang: "en-GB", localService: false },
-  { id: "am_onyx", name: "Ivan · Natural voice (deep)", lang: "en-US", localService: false },
-  // S471 — Sky is still recording; update the done-list as books finish and are uploaded.
-  { id: "af_sky", name: "Sky · Natural voice (female) — still recording: Psalms, Enoch, Jubilees done", lang: "en-US", localService: false },
+  { id: "af_sky", name: "Sky · Natural voice (female)", lang: "en-US", localService: false },
 ];
 
 // S444 — natural voices are a partner feature (paid tiers + the 7-day free
@@ -82,9 +82,15 @@ export function audioBookKey(editionSlug: string | null | undefined, bookSlug: s
 
 // S448 — display names changed (Heart → Olivia, Onyx → Ivan); ids and the
 // R2 paths did not. A saved preference still carries the old name.
+// S572 — a preference saved under a voice that is no longer offered (George,
+// Ivan / Onyx) or under Sky's old "still recording" name resolves to a voice
+// that exists, so that reader keeps a natural voice instead of the phone's.
 const RENAMED_VOICES: Record<string, string> = {
   "Heart · Natural voice (female)": "af_heart",
-  "Onyx · Natural voice (deep)": "am_onyx",
+  "Onyx · Natural voice (deep)": "af_heart",
+  "Ivan · Natural voice (deep)": "af_heart",
+  "George · Natural voice (British)": "af_heart",
+  "Sky · Natural voice (female) — still recording: Psalms, Enoch, Jubilees done": "af_sky",
 };
 
 export function recordedVoiceByName(name: string | null | undefined): RecordedVoice | null {

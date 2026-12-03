@@ -80,6 +80,11 @@ const DB_VERSION = 1;
 // ----- Tier scope --------------------------------------------------------
 
 let scope: string | null = null;
+// S572 — false while the scope is only PROVISIONAL (taken from the last
+// membership stored on the device, before /me has answered). A provisional
+// scope may READ what is stored but never writes, so a payload fetched before
+// the tier is confirmed can still never be filed under the wrong key.
+let writeEnabled = false;
 
 /**
  * Set the cache scope to the caller's resolved content tier (e.g.
@@ -89,6 +94,19 @@ let scope: string | null = null;
  * paid payload can never be filed under a free key.
  */
 export function setContentCacheScope(tier: string): void {
+  scope = tier;
+  writeEnabled = true;
+}
+
+/**
+ * S572 — open the cache for READING under the last tier known on this device,
+ * at the first frame of a launch, before /me has answered. Without this the
+ * first chapter of every launch bypassed the cache, so a launch with no
+ * signal showed no text even with the whole library downloaded. Writes stay
+ * off until setContentCacheScope confirms the tier. No-op once a scope is set.
+ */
+export function setProvisionalContentCacheScope(tier: string): void {
+  if (scope !== null) return;
   scope = tier;
 }
 
@@ -148,7 +166,100 @@ function openDb(): Promise<IDBDatabase | null> {
  */
 export async function get<T>(spec: ContentSpec): Promise<T | null> {
   if (scope === null) return null;
-  const key = keyFor(spec);
+  const stored = await getStored<T>(spec);
+  if (stored !== null) return stored;
+  // S572 — last, the copy of the free 66 books packed inside the app
+  // (public/offline/, written by scripts/pack-canon.mjs). This is what a
+  // first launch with no signal reads: no account, no download.
+  if ((spec.version ?? "canon") !== "canon") return null;
+  if (spec.layer !== "chapter" && spec.layer !== "chapters") return null;
+  return await getBundled<T>(spec);
+}
+
+/**
+ * True when a copy is STORED on this device (under this tier, or a free
+ * book's copy under another). The copy packed inside the app does not count:
+ * the download still stores the live text so it can be kept current.
+ */
+async function getStored<T>(spec: ContentSpec): Promise<T | null> {
+  if (scope === null) return null;
+  const own = await getByKey<T>(keyFor(spec));
+  if (own !== null) return own;
+  // S572 — the free text is free under any membership. When this scope has no
+  // copy of a chapter (or a book's chapter list), serve the copy stored under
+  // another tier IF the payload itself says the book is free. This is what a
+  // member whose offline grace has run out, or whose tier has changed, reads:
+  // the 66 books they downloaded stay open; the paid books and paid layers
+  // (which this never touches) stay locked.
+  if (spec.layer !== "chapter" && spec.layer !== "chapters") return null;
+  const version = spec.version ?? "canon";
+  for (const other of FREE_FALLBACK_SCOPES) {
+    if (other === scope) continue;
+    const data = await getByKey<T>(
+      `${other}|${version}|${spec.book}|${spec.chapter}|${spec.layer}`,
+    );
+    if (data !== null && isFreeBookPayload(data)) return data;
+  }
+  return null;
+}
+
+// ----- The 66 books packed inside the app --------------------------------
+
+interface BundledBook {
+  chapters: unknown;
+  detail: Record<string, unknown>;
+}
+
+const bundledBooks = new Map<string, Promise<BundledBook | null>>();
+
+function loadBundledBook(book: string): Promise<BundledBook | null> {
+  let p = bundledBooks.get(book);
+  if (!p) {
+    p = (async () => {
+      try {
+        if (typeof fetch === "undefined" || !/^[a-z0-9-]+$/.test(book)) return null;
+        const base = (import.meta.env?.BASE_URL as string | undefined) ?? "/";
+        const res = await fetch(`${base}offline/canon/${book}.json`);
+        if (!res.ok) return null;
+        // A host that answers every unknown path with the app page (the web
+        // host, the phone shell) must not be read as a book.
+        const type = res.headers.get("content-type") ?? "";
+        if (!type.includes("json")) return null;
+        const data = (await res.json()) as BundledBook;
+        return data && data.chapters && data.detail ? data : null;
+      } catch {
+        return null;
+      }
+    })();
+    bundledBooks.set(book, p);
+  }
+  return p;
+}
+
+async function getBundled<T>(spec: ContentSpec): Promise<T | null> {
+  const packed = await loadBundledBook(spec.book);
+  if (!packed) return null;
+  const data =
+    spec.layer === "chapters" ? packed.chapters : packed.detail[String(spec.chapter)];
+  return data && isFreeBookPayload(data) ? (data as T) : null;
+}
+
+/** Every tier a copy may have been stored under (mirror of api ContentTier). */
+const FREE_FALLBACK_SCOPES = [
+  "free",
+  "study_notes",
+  "extras",
+  "complete_study",
+  "everything",
+];
+
+/** True for a chapter / chapter-list payload of a book every reader may open. */
+function isFreeBookPayload(data: unknown): boolean {
+  const d = data as { book?: { tier_required?: string }; teaser?: boolean } | null;
+  return !!d && d.book?.tier_required === "free" && d.teaser !== true;
+}
+
+async function getByKey<T>(key: string): Promise<T | null> {
   const db = await openDb();
   if (!db) {
     const rec = memoryStore.get(key) as CacheRecord<T> | undefined;
@@ -179,7 +290,7 @@ export async function put<T>(
   data: T,
   now: number = Date.now(),
 ): Promise<void> {
-  if (scope === null) return;
+  if (scope === null || !writeEnabled) return;
   const record: CacheRecord<T> = { key: keyFor(spec), data, cachedAt: now };
   const db = await openDb();
   if (!db) {
@@ -201,7 +312,7 @@ export async function put<T>(
 
 /** True when a record for this spec is cached under the current scope. */
 export async function has(spec: ContentSpec): Promise<boolean> {
-  const data = await get<unknown>(spec);
+  const data = await getStored<unknown>(spec);
   return data !== null;
 }
 

@@ -68,6 +68,12 @@ import {
 } from "./lib/downloadManager";
 import { checkContentVersionAndHeal } from "./lib/contentVersion";
 import {
+  clearMeSnapshot,
+  isUnreachableError,
+  readOfflineMe,
+  saveMeSnapshot,
+} from "./lib/offlineEntitlement";
+import {
   ensureKeptOffline,
   initOfflineKeep,
   runPendingSyncIfPossible,
@@ -2169,7 +2175,19 @@ function Reader({ welcomeOpen }: { welcomeOpen: boolean }) {
           return;
         }
       } catch {
-        /* corrupt mirror — fall through to surfacing the error */
+        /* corrupt mirror — fall through to the list packed inside the app */
+      }
+      // S572 — first launch with no signal: no list has ever been stored, so
+      // use the one packed inside the app (public/offline/books.json).
+      try {
+        const res = await fetch(`${import.meta.env.BASE_URL}offline/books.json`);
+        if (res.ok && (res.headers.get("content-type") ?? "").includes("json")) {
+          setBooks(filterVisible((await res.json()) as BookSummary[]));
+          setBooksError(null);
+          return;
+        }
+      } catch {
+        /* no packed list in this build — surface the error */
       }
       setBooksError(String(e));
     }
@@ -2208,21 +2226,31 @@ function Reader({ welcomeOpen }: { welcomeOpen: boolean }) {
       getSubscriptionMe()
         .then((m) => {
           if (cancelled) return;
-          // S470 — remember the last known tier so offline launches can
-          // still open the downloads stored under it.
-          try { localStorage.setItem("rop_last_tier", m?.tier ?? "free"); } catch { /* ignore */ }
+          // S572 — store the confirmed membership with the time of the
+          // check, so a launch with no signal can stand on it for
+          // OFFLINE_GRACE_DAYS (lib/offlineEntitlement.ts).
+          saveMeSnapshot(m);
           setMe(m);
           setMeChecked(true);
         })
-        .catch(() => {
+        .catch((err) => {
           if (cancelled) return;
-          setMe(null);
-          // S470 — offline: fall back to the last known tier instead of
-          // "free", or a paid partner's downloads are invisible.
-          try {
-            const last = localStorage.getItem("rop_last_tier");
-            if (last) offlineTierRef.current = last;
-          } catch { /* ignore */ }
+          if (isUnreachableError(err)) {
+            // S572 — no signal (or the server is down): stand on the last
+            // confirmed membership while it is inside the offline grace, so
+            // a member's downloads open and the reader treats them as a
+            // member. Past the grace this is null and the app opens as the
+            // free reader until a check succeeds.
+            const stored = readOfflineMe();
+            offlineTierRef.current = stored?.tier ?? null;
+            setMe(stored);
+          } else {
+            // The server answered: no session. Not offline; forget the
+            // stored membership.
+            clearMeSnapshot();
+            offlineTierRef.current = null;
+            setMe(null);
+          }
           setMeChecked(true);
         });
     });
@@ -3600,7 +3628,11 @@ function Reader({ welcomeOpen }: { welcomeOpen: boolean }) {
 
       {chapterError && (
         <div className="mb-4 rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-          {chapterError}
+          {/* S572 — a chapter that is not on this device, opened with no
+              signal, gets plain words instead of the browser's error text. */}
+          {/Failed to fetch|NetworkError|Load failed/i.test(chapterError)
+            ? "No connection, and this chapter is not saved on this device. Connect once and turn on Keep available offline in Settings to read everywhere."
+            : chapterError}
         </div>
       )}
 

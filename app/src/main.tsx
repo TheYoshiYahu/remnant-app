@@ -5,6 +5,8 @@ import App from './App.tsx'
 import DownloadStatusIndicator from './components/DownloadStatusIndicator.tsx'
 import { bootstrapBackgroundDownloads } from './lib/downloadManager.ts'
 import { recordVisit } from './lib/visit.ts'
+import { setProvisionalContentCacheScope } from './lib/contentCache.ts'
+import { provisionalTier } from './lib/offlineEntitlement.ts'
 
 // S355 — resume an interrupted offline download IMMEDIATELY on page load,
 // before React mounts and without waiting for the /me round-trip. Every in-app
@@ -12,6 +14,12 @@ import { recordVisit } from './lib/visit.ts'
 // download; this restarts it in the first frame so the partner never has to tap
 // "Resume" and the background download keeps making progress across navigation.
 bootstrapBackgroundDownloads()
+
+// S572 — let the first chapter of this launch be read from the device before
+// /me has answered (or failed, with no signal). Read-only until the tier is
+// confirmed; uses the last membership the server confirmed, if it is still
+// inside the offline grace, else the free reader.
+setProvisionalContentCacheScope(provisionalTier())
 
 // S504 — count this page load (one visit per 30 quiet minutes; no cookie, no IP).
 recordVisit()

@@ -8,9 +8,10 @@
     "build": "tsc -b && vite build && node scripts/prerender-library.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
-    "cap:sync": "npm run build && npx cap sync",
-    "cap:ios": "npm run build && npx cap sync ios && npx cap open ios",
-    "cap:android": "npm run build && npx cap sync android && npx cap open android",
+    "pack:canon": "node scripts/pack-canon.mjs",
+    "cap:sync": "npm run build && node scripts/strip-native.mjs && npx cap sync",
+    "cap:ios": "npm run build && node scripts/strip-native.mjs && npx cap sync ios && npx cap open ios",
+    "cap:android": "npm run build && node scripts/strip-native.mjs && npx cap sync android && npx cap open android",
     "cap:assets": "npx @capacitor/assets generate --iconBackgroundColor '#0a0e1a' --iconBackgroundColorDark '#0a0e1a' --splashBackgroundColor '#0a0e1a' --splashBackgroundColorDark '#0a0e1a'"
   },
   "dependencies": {
