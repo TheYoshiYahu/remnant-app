@@ -329,7 +329,19 @@ AUX_VERBS = [
 # "art" occurrences (~36 verses across the canon) carry the
 # 3rd-person-noun + 2nd-person-verb construction whose elevated
 # register the framework preserves. Leaving them intact.
-ART_AFTER_2P_CONTEXT: list[tuple[str, str]] = []
+#
+# S573 (Dec 3 2026): the rule the live text actually carries, written back here.
+# The server reads "are" for every verbal "art" ("Where are you?", "you,
+# Yahuah (LORD), are our father") and keeps "art" in two kinds of place only:
+#   * "Our Father which art in heaven" (Matthew 6:9, Luke 11:2), kept as above;
+#   * "art" the NOUN, which is not a verb at all: "after the art of the
+#     apothecary" (Exodus 30:25, 30:35), "the apothecaries’ art"
+#     (2 Chronicles 16:14), "graven by art and man’s device" (Acts 17:29).
+# Without this rule a rebuild from canon.json put "art" back in 173 verses.
+ART_AFTER_2P_CONTEXT: list[tuple[str, str]] = [
+    (r"(?<!\bthe )(?<!\bby )(?<!apothecaries’ )(?<!apothecaries' )\bart\b(?! in heaven\b)", "are"),
+    (r"\bArt\b", "Are"),
+]
 
 # -eth and -est verb endings. The reference apocrypha modernizer carries
 # the canonical list (~160 entries); we reuse it verbatim because the
@@ -988,8 +1000,8 @@ VERB_ENDINGS = [
     (r"\bShineth\b",      "Shines"),
     (r"\bexalteth\b",     "exalts"),
     (r"\bExalteth\b",     "Exalts"),
-    (r"\bhonoureth\b",    "honors"),
-    (r"\bHonoureth\b",    "Honors"),
+    (r"\bhonoureth\b",    "honours"),   # S573: the text spells "honour" (133 places)
+    (r"\bHonoureth\b",    "Honours"),
     (r"\bconsidereth\b",  "considers"),
     (r"\bConsidereth\b",  "Considers"),
     (r"\bcheweth\b",      "chews"),
@@ -1230,7 +1242,7 @@ _FAST_PREFILTER = re.compile(
     r"wilt|Wilt|mayst|Mayst|mayest|Mayest|"
     r"mightst|Mightst|mightest|Mightest|"
     r"canst|Canst|couldst|Couldst|couldest|Couldest|"
-    r"mine|Mine|saith|Saith|"
+    r"mine|Mine|saith|Saith|art|Art|"
     r"\w+eth|\w+est"
     r")\b"
 )
@@ -1289,7 +1301,16 @@ SELF_TESTS: list[tuple[str, str]] = [
     # (the Lord's Prayer reads "Our Father which art in heaven" as a
     # learned KJV phrase; modernizing it produces broken English).
     ("Our Father which art in heaven", "Our Father which art in heaven"),
-    ("Lord, who art", "Lord, who art"),
+    # S573: every other verbal "art" reads "are", as the live text does.
+    ("Lord, who art", "Lord, who are"),
+    ("Where art thou?", "Where are you?"),
+    ("Art thou he that should come", "Are you he that should come"),
+    ("thou, Yahuah (LORD), art our father", "you, Yahuah (LORD), are our father"),
+    # "art" the noun is never touched.
+    ("he honoureth them that fear", "he honours them that fear"),
+    ("after the art of the apothecary", "after the art of the apothecary"),
+    ("prepared by the apothecaries’ art", "prepared by the apothecaries’ art"),
+    ("graven by art and man’s device", "graven by art and man’s device"),
     # Sacred-name parenthetical PROTECTION (the critical case)
     (
         "I am Yahuah Rapha (the LORD that healeth thee).",

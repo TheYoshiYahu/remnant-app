@@ -102,3 +102,6 @@ tts/*.bin
 
 # WALK 1 — built output of walk/build.mjs; Render builds it
 walk/dist/
+
+# S573: the server text pulled for comparison (paid books; never in git, never in the app)
+_s573/server_text/

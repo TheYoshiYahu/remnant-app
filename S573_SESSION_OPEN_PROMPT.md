@@ -2,6 +2,8 @@
 
 Load the voice skill and the plain-talk skill, mount the Desktop, read the three S572 entries at the end of `App/S451_APP_FEATURE_ROADMAP.md` and the S572 lines at the end of `App/S446_SESSION_HANDOFF.md`. Ask nothing his files answer. Start without asking.
 
+HIS PLAN FOR THE MODELS (Dec 3, 1:18 PM): "next session lets go ahead and do that then with fable and then ill do the session after with opus". This session runs on Fable with little usage left (he was at 91% at the close of S572). So: JOB 1 first and whole (it touches scripture text), then JOB 2 as far as usage allows. JOB 1B and everything after are for the Opus session. Close early and clean rather than run out mid-job: write what is done and what is not into the roadmap, and write `S574_SESSION_OPEN_PROMPT.md` so the Opus session can start cold from the files, with the proof each job must show spelled out.
+
 STANDING (his words, Dec 3): no store listing is touched until everything is lined out; prices are not settled and are not raised; voices are Olivia and Sky only. The offline re-lock is 30 days (`OFFLINE_GRACE_DAYS`) unless he has said otherwise since.
 
 JOB 1 — THE MAC'S BIBLE FILES (his word: "well we need to fix the mac?"). The server is the true text. `app/public/offline/canon/*.json` is the server's text as of Dec 3 (run `npm run pack:canon` on his Mac first if the server text has changed since: his paste). `canon.modernized.json` already equals it (S572). Now:
