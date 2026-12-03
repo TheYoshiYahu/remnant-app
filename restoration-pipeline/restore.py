@@ -414,6 +414,13 @@ RULES: list[Rule] = [
 
     # === Yahuah-compounds (possessive constructions — "the LORD <pronoun> God") ===
 
+    # S570: "THE LORD THY GOD" set all in capitals (Deuteronomy 28:58, "this
+    # glorious and fearful name"). Was coming out "THE Yahuah (LORD) THY GOD".
+    Rule(
+        name="yahuah_elohayka_caps",
+        pattern=re.compile(rf"{LB}THE\s+LORD\s+THY\s+GOD{RB}"),
+        replacement=r"Yahuah Elohayka (THE LORD THY GOD)",
+    ),
     # "the LORD thy God" / "the Lord thy God" (2nd singular)
     Rule(
         name="yahuah_elohayka",
@@ -523,6 +530,15 @@ RULES: list[Rule] = [
         name="yahuah_adonai",
         pattern=re.compile(rf"{LB}GOD\s+the\s+Lord{RB}"),
         replacement=r"Yahuah Adonai (GOD the Lord)",
+    ),
+    # S570: a small-caps GOD standing alone is the Name (Genesis 6:5 "And GOD
+    # saw", 2 Samuel 12:22 "whether GOD will be gracious"; Hebrew YHWH). Must
+    # stay AFTER the Adonai rules above. Acts 17:23 "TO THE UNKNOWN GOD" is an
+    # altar inscription in capitals, not the Name, and is left alone.
+    Rule(
+        name="yahuah_GOD_caps",
+        pattern=re.compile(rf"(?<!Yahuah \(){LB}(?<!UNKNOWN )GOD{RB}(?!\))"),
+        replacement=r"Yahuah (GOD)",
     ),
 
     # === El-compounds ===
@@ -1972,6 +1988,38 @@ SELF_TESTS: list[tuple[str, str, str]] = [
         "S565 idempotent: Yahuah Adonai (GOD the Lord) stays put",
         "O Yahuah Adonai (GOD the Lord), the strength of my salvation",
         "O Yahuah Adonai (GOD the Lord), the strength of my salvation",
+    ),
+    # === S570 (2026-12-03) - the Name printed as a bare small-caps GOD, and THE LORD THY GOD in capitals ===
+    # Whole verses: input is the King James verse from the USFX source, expected is the verse as canon.json reads.
+    (
+        "S570 genesis 6:5",
+        "And GOD saw that the wickedness of man was great in the earth, and that every imagination of the thoughts of his heart was only evil continually.",
+        "And Yahuah (GOD) saw that the wickedness of man was great in the earth, and that every imagination of the thoughts of his heart was only evil continually.",
+    ),
+    (
+        "S570 2-samuel 12:22",
+        "And he said, While the child was yet alive, I fasted and wept: for I said, Who can tell whether GOD will be gracious to me, that the child may live?",
+        "And he said, While the child was yet alive, I fasted and wept: for I said, Who can tell whether Yahuah (GOD) will be gracious to me, that the child may live?",
+    ),
+    (
+        "S570 deuteronomy 28:58",
+        "If thou wilt not observe to do all the words of this law that are written in this book, that thou mayest fear this glorious and fearful name, THE LORD THY GOD;",
+        "If thou wilt not observe to do all the words of this law that are written in this book, that thou mayest fear this glorious and fearful name, Yahuah Elohayka (THE LORD THY GOD);",
+    ),
+    (
+        "S570 acts 17:23",
+        "For as I passed by, and beheld your devotions, I found an altar with this inscription, TO THE UNKNOWN GOD. Whom therefore ye ignorantly worship, him declare I unto you.",
+        "For as I passed by, and beheld your devotions, I found an altar with this inscription, TO THE UNKNOWN GOD. Whom therefore ye ignorantly worship, him declare I unto you.",
+    ),
+    (
+        "S570 idempotent: And Yahuah (GOD) saw that th",
+        "And Yahuah (GOD) saw that the wickedness of man was great",
+        "And Yahuah (GOD) saw that the wickedness of man was great",
+    ),
+    (
+        "S570 idempotent: this glorious and fearful na",
+        "this glorious and fearful name, Yahuah Elohayka (THE LORD THY GOD);",
+        "this glorious and fearful name, Yahuah Elohayka (THE LORD THY GOD);",
     ),
 ]
 
