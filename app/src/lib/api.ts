@@ -1,3 +1,4 @@
+import * as outbox from "./userOutbox";
 /**
  * Typed client for the Remnant of Promise Bible API.
  *
@@ -77,6 +78,7 @@ function readAccessToken(): string | null {
   if (native) return native;
   return readJwtCookie();
 }
+outbox.setTokenReader(readAccessToken);
 
 // ----- Response shapes (mirror api/models.py) ----------------------------
 
@@ -931,30 +933,98 @@ export function listChapterHighlights(
     chapter_number: String(chapterNumber),
     edition_slug: editionSlug,
   });
-  return get<ChapterHighlightsResponse>(`/highlights?${qs.toString()}`);
+  const path = `/highlights?${qs.toString()}`;
+  lastHighlightChapterKey = path;
+  return outbox.cachedRead(
+    path,
+    () => get<ChapterHighlightsResponse>(path),
+    (data, ops) => ({ ...data, highlights: overlayHighlights(data.highlights, ops, path) })
+  );
+}
+
+// S577 — the chapter the reader is marking in (set by the chapter load).
+let lastHighlightChapterKey: string | undefined;
+let lastBookmarkChapterKey: string | undefined;
+
+function sameMark(a: { verse_id: number; color: string; style: string; word_start?: number | null; word_end?: number | null }, b: typeof a): boolean {
+  return a.verse_id === b.verse_id && a.color === b.color && a.style === b.style &&
+    (a.word_start ?? null) === (b.word_start ?? null) && (a.word_end ?? null) === (b.word_end ?? null);
+}
+
+function overlayHighlights(list: Highlight[], ops: outbox.OutboxOp[], key?: string): Highlight[] {
+  let out = list.slice();
+  for (const op of ops) {
+    if (op.kind === "highlight.del") out = out.filter((h) => h.id !== op.id);
+    else if (op.kind === "highlight.put" && (key === undefined || op.chapterKey === key)) {
+      const b = op.body as CreateHighlightRequest;
+      out = out.filter((h) => !sameMark(h, b as Highlight));
+      out.push({ id: op.id, verse_id: b.verse_id, color: b.color, style: b.style,
+        word_start: b.word_start ?? null, word_end: b.word_end ?? null,
+        created_at: new Date(op.queuedAt).toISOString() });
+    }
+  }
+  return out;
 }
 
 export function createOrReplaceHighlight(
   body: CreateHighlightRequest
 ): Promise<Highlight> {
-  return post<CreateHighlightRequest, Highlight>("/highlights", body);
+  const id = outbox.tempId();
+  return outbox.save<Highlight>({
+    kind: "highlight.put",
+    id,
+    body,
+    chapterKey: lastHighlightChapterKey,
+    send: () => post<CreateHighlightRequest, Highlight>("/highlights", body),
+    local: () => ({ id, verse_id: body.verse_id, color: body.color, style: body.style,
+      word_start: body.word_start ?? null, word_end: body.word_end ?? null,
+      created_at: new Date().toISOString() }),
+  });
 }
 
-export function deleteHighlight(highlightId: string): Promise<void> {
-  return del(`/highlights/${encodeURIComponent(highlightId)}`);
+export async function deleteHighlight(highlightId: string): Promise<void> {
+  if (await outbox.foldIntoQueuedCreate(highlightId, "delete")) return;
+  const id = await outbox.resolveId(highlightId);
+  return outbox.save<void>({
+    kind: "highlight.del", id,
+    send: () => del(`/highlights/${encodeURIComponent(id)}`),
+    local: () => undefined,
+  });
 }
 
 export function getHighlightLabels(): Promise<HighlightLabelsResponse> {
-  return get<HighlightLabelsResponse>("/highlights/labels");
+  return outbox.cachedRead(
+    "/highlights/labels",
+    () => get<HighlightLabelsResponse>("/highlights/labels"),
+    (data, ops) => overlayLabels(data, ops)
+  );
 }
 
-export function updateHighlightLabels(
+function overlayLabels(data: HighlightLabelsResponse, ops: outbox.OutboxOp[]): HighlightLabelsResponse {
+  const labels = data.labels.map((l) => ({ ...l }));
+  for (const op of ops) {
+    if (op.kind !== "labels.put") continue;
+    for (const e of (op.body as UpdateHighlightLabelsRequest).labels) {
+      const hit = labels.find((l) => l.color === e.color && l.style === e.style);
+      if (hit) hit.label = e.label;
+    }
+  }
+  return { ...data, labels };
+}
+
+export async function updateHighlightLabels(
   body: UpdateHighlightLabelsRequest
 ): Promise<HighlightLabelsResponse> {
-  return put<UpdateHighlightLabelsRequest, HighlightLabelsResponse>(
-    "/highlights/labels",
-    body
-  );
+  return outbox.save<HighlightLabelsResponse>({
+    kind: "labels.put", id: "labels", body,
+    send: () => put<UpdateHighlightLabelsRequest, HighlightLabelsResponse>("/highlights/labels", body),
+    local: () => ({ labels: [] }),
+  }).then(async (r) => {
+    if (r.labels.length) return r;
+    // Queued — hand back the kept list with this save laid over it.
+    const kept = await outbox.keptRead<HighlightLabelsResponse>("/highlights/labels");
+    return overlayLabels(kept ?? { labels: [] }, await outbox.pendingOps(outbox.currentUserKey()));
+  });
 }
 
 // ----- Reading position (Session 116) ------------------------------------
@@ -1249,7 +1319,23 @@ export interface DevotionalReflection {
 }
 
 export function listJournal(): Promise<{ entries: JournalEntry[] }> {
-  return get<{ entries: JournalEntry[] }>("/journal");
+  return outbox.cachedRead(
+    "/journal",
+    () => get<{ entries: JournalEntry[] }>("/journal"),
+    (data, ops) => {
+      let entries = data.entries.slice();
+      for (const op of ops) {
+        if (op.kind === "journal.del") entries = entries.filter((e) => e.id !== op.id);
+        if (op.kind === "journal.add") {
+          const b = op.body as { body: string; title?: string | null; section_label?: string | null };
+          const at = new Date(op.queuedAt).toISOString();
+          entries.unshift({ id: op.id, title: b.title ?? null, body: b.body,
+            section_label: b.section_label ?? null, created_at: at, updated_at: at });
+        }
+      }
+      return { ...data, entries };
+    }
+  );
 }
 
 export function createJournal(input: {
@@ -1257,11 +1343,26 @@ export function createJournal(input: {
   title?: string | null;
   section_label?: string | null;
 }): Promise<JournalEntry> {
-  return post<typeof input, JournalEntry>("/journal", input);
+  const id = outbox.tempId();
+  return outbox.save<JournalEntry>({
+    kind: "journal.add", id, body: input,
+    send: () => post<typeof input, JournalEntry>("/journal", input),
+    local: () => {
+      const at = new Date().toISOString();
+      return { id, title: input.title ?? null, body: input.body,
+        section_label: input.section_label ?? null, created_at: at, updated_at: at };
+    },
+  });
 }
 
-export function deleteJournal(entryId: string): Promise<void> {
-  return del(`/journal/${encodeURIComponent(entryId)}`);
+export async function deleteJournal(entryId: string): Promise<void> {
+  if (await outbox.foldIntoQueuedCreate(entryId, "delete")) return;
+  const id = await outbox.resolveId(entryId);
+  return outbox.save<void>({
+    kind: "journal.del", id,
+    send: () => del(`/journal/${encodeURIComponent(id)}`),
+    local: () => undefined,
+  });
 }
 
 export function getDevotional(
@@ -1362,19 +1463,55 @@ export function listChapterBookmarks(
     book_slug: bookSlug,
     chapter_number: String(chapterNumber),
   });
-  return get<ChapterBookmarksResponse>(`/bookmarks?${qs.toString()}`);
+  const path = `/bookmarks?${qs.toString()}`;
+  lastBookmarkChapterKey = path;
+  return outbox.cachedRead(
+    path,
+    () => get<ChapterBookmarksResponse>(path),
+    (data, ops) => {
+      let bookmarks = data.bookmarks.slice();
+      for (const op of ops) {
+        if (op.kind === "bookmark.del") bookmarks = bookmarks.filter((b) => b.id !== op.id);
+        if (op.kind === "bookmark.put" && op.chapterKey === path) {
+          const b = op.body as CreateOrReplaceBookmarkRequest;
+          const prev = bookmarks.find((x) => x.verse_id === b.verse_id);
+          bookmarks = bookmarks.filter((x) => x.verse_id !== b.verse_id);
+          bookmarks.push(localBookmark(prev?.id ?? op.id, b, op.queuedAt, prev?.created_at));
+        }
+      }
+      return { ...data, bookmarks };
+    }
+  );
+}
+
+function localBookmark(id: string, b: CreateOrReplaceBookmarkRequest, at: number, created?: string): Bookmark {
+  const iso = new Date(at).toISOString();
+  return { id, verse_id: b.verse_id, short_description: b.short_description ?? null,
+    tags: b.tags ?? null, color_tint: b.color_tint ?? null,
+    created_at: created ?? iso, updated_at: iso };
 }
 
 /** Create-or-edit a bookmark on one verse. */
 export function createOrReplaceBookmark(
   body: CreateOrReplaceBookmarkRequest
 ): Promise<Bookmark> {
-  return post<CreateOrReplaceBookmarkRequest, Bookmark>("/bookmarks", body);
+  const id = outbox.tempId();
+  return outbox.save<Bookmark>({
+    kind: "bookmark.put", id, body, chapterKey: lastBookmarkChapterKey,
+    send: () => post<CreateOrReplaceBookmarkRequest, Bookmark>("/bookmarks", body),
+    local: () => localBookmark(id, body, Date.now()),
+  });
 }
 
 /** Remove one bookmark. Idempotent — 204 even if already deleted. */
-export function deleteBookmark(bookmarkId: string): Promise<void> {
-  return del(`/bookmarks/${encodeURIComponent(bookmarkId)}`);
+export async function deleteBookmark(bookmarkId: string): Promise<void> {
+  if (await outbox.foldIntoQueuedCreate(bookmarkId, "delete")) return;
+  const id = await outbox.resolveId(bookmarkId);
+  return outbox.save<void>({
+    kind: "bookmark.del", id,
+    send: () => del(`/bookmarks/${encodeURIComponent(id)}`),
+    local: () => undefined,
+  });
 }
 
 // ----- Bookmarks Index (Session 166 — DESIGN_LANGUAGE.md §29) -------------
@@ -1407,7 +1544,26 @@ export interface BookmarksIndexResponse {
 /** List every bookmark the requesting partner has across the canon,
  *  joined with book + chapter + verse metadata, sorted newest-first. */
 export function listBookmarksIndex(): Promise<BookmarksIndexResponse> {
-  return get<BookmarksIndexResponse>("/bookmarks/index");
+  return outbox.cachedRead(
+    "/bookmarks/index",
+    () => get<BookmarksIndexResponse>("/bookmarks/index"),
+    (data, ops) => ({ ...data, bookmarks: overlayBookmarkIndex(data.bookmarks, ops) })
+  );
+}
+
+function overlayBookmarkIndex(list: BookmarkIndexEntry[], ops: outbox.OutboxOp[]): BookmarkIndexEntry[] {
+  let out = list.slice();
+  for (const op of ops) {
+    if (op.kind === "bookmark.del") out = out.filter((b) => b.id !== op.id);
+    if (op.kind === "bookmark.put") {
+      const b = op.body as CreateOrReplaceBookmarkRequest;
+      out = out.map((x) => x.verse_id === b.verse_id
+        ? { ...x, short_description: b.short_description ?? null, tags: b.tags ?? null,
+            color_tint: b.color_tint ?? null, updated_at: new Date(op.queuedAt).toISOString() }
+        : x);
+    }
+  }
+  return out;
 }
 
 // ----- Notes V1 (Session 124 — Wheel 5) -----------------------------------
@@ -1447,12 +1603,54 @@ export interface CreateNoteRequest {
 
 /** List the partner's notes, ordered chronologically (oldest first). */
 export function listNotes(): Promise<NotesResponse> {
-  return get<NotesResponse>("/notes");
+  return outbox.cachedRead(
+    "/notes",
+    () => get<NotesResponse>("/notes"),
+    (data, ops) => ({ ...data, notes: overlayNotes(data.notes, ops, (id, b, at) => ({
+      id, verse_id: b.verse_id ?? null, chapter_id: null, title: null, body: b.body,
+      verse_ref: null, created_at: at, updated_at: at })) })
+  );
+}
+
+function overlayNotes<N extends { id: string; body: string; updated_at: string }>(
+  list: N[], ops: outbox.OutboxOp[], make: (id: string, b: CreateNoteRequest, at: string) => N
+): N[] {
+  let out = list.slice();
+  for (const op of ops) {
+    const at = new Date(op.queuedAt).toISOString();
+    if (op.kind === "note.del") out = out.filter((n) => n.id !== op.id);
+    if (op.kind === "note.add") out.push(make(op.id, op.body as CreateNoteRequest, at));
+    if (op.kind === "note.patch")
+      out = out.map((n) => (n.id === op.id ? { ...n, ...(op.body as object), updated_at: at } : n));
+  }
+  return out;
 }
 
 /** Append a new entry to the partner's notepad. */
-export function appendNote(body: CreateNoteRequest): Promise<NoteEntry> {
-  return post<CreateNoteRequest, NoteEntry>("/notes", body);
+export async function appendNote(body: CreateNoteRequest): Promise<NoteEntry> {
+  if (outbox.looksOffline()) {
+    // The free notepad's cap, checked against the last count the server gave.
+    const kept = await outbox.keptRead<StudyIndexResponse>("/study/index");
+    if (kept && kept.note_cap != null) {
+      const ops = await outbox.pendingOps(outbox.currentUserKey());
+      const n = kept.note_count
+        + ops.filter((o) => o.kind === "note.add").length
+        - ops.filter((o) => o.kind === "note.del").length;
+      if (n >= kept.note_cap)
+        throw new Error(`API /notes → 403 The free notepad holds ${kept.note_cap} notes. ` +
+          "Upgrade to Study Notes ($1.99/mo) for unlimited notes, collections, search, and export.");
+    }
+  }
+  const id = outbox.tempId();
+  return outbox.save<NoteEntry>({
+    kind: "note.add", id, body,
+    send: () => post<CreateNoteRequest, NoteEntry>("/notes", body),
+    local: () => {
+      const at = new Date().toISOString();
+      return { id, verse_id: body.verse_id ?? null, chapter_id: null, title: null,
+        body: body.body, verse_ref: null, created_at: at, updated_at: at };
+    },
+  });
 }
 
 // ----- My Study (Session 203 — Session C) ----------------------------------
@@ -1511,20 +1709,51 @@ export interface UpdateNoteRequest {
 
 /** The partner's whole study apparatus in one payload. */
 export function getStudyIndex(): Promise<StudyIndexResponse> {
-  return get<StudyIndexResponse>("/study/index");
+  return outbox.cachedRead(
+    "/study/index",
+    () => get<StudyIndexResponse>("/study/index"),
+    (data, ops) => {
+      const notes = overlayNotes(data.notes, ops, (id, b, at) => ({
+        id, verse_id: b.verse_id ?? null, title: null, body: b.body, tags: b.tags ?? null,
+        verse_ref: null, verse_text: null, book_slug: null, chapter_number: null,
+        verse_number: null, created_at: at, updated_at: at }));
+      let highlights = data.highlights.slice();
+      for (const op of ops) if (op.kind === "highlight.del") highlights = highlights.filter((h) => h.id !== op.id);
+      return { ...data, notes, highlights, bookmarks: overlayBookmarkIndex(data.bookmarks, ops),
+        note_count: notes.length };
+    }
+  );
 }
 
 /** Edit a note's body and/or tags — Study Notes tier ($1.99+). */
-export function updateNote(
+export async function updateNote(
   noteId: string,
   body: UpdateNoteRequest,
 ): Promise<NoteEntry> {
-  return patch<UpdateNoteRequest, NoteEntry>(`/notes/${noteId}`, body);
+  const localNote = (id: string): NoteEntry => {
+    const at = new Date().toISOString();
+    return { id, verse_id: null, chapter_id: null, title: null, body: body.body ?? "",
+      verse_ref: null, created_at: at, updated_at: at };
+  };
+  if (await outbox.foldIntoQueuedCreate(noteId, { merge: body as Record<string, unknown> }))
+    return localNote(noteId);
+  const id = await outbox.resolveId(noteId);
+  return outbox.save<NoteEntry>({
+    kind: "note.patch", id, body,
+    send: () => patch<UpdateNoteRequest, NoteEntry>(`/notes/${id}`, body),
+    local: () => localNote(id),
+  });
 }
 
 /** Delete (archive) a note — Study Notes tier ($1.99+). */
-export function deleteNote(noteId: string): Promise<void> {
-  return del(`/notes/${noteId}`);
+export async function deleteNote(noteId: string): Promise<void> {
+  if (await outbox.foldIntoQueuedCreate(noteId, "delete")) return;
+  const id = await outbox.resolveId(noteId);
+  return outbox.save<void>({
+    kind: "note.del", id,
+    send: () => del(`/notes/${id}`),
+    local: () => undefined,
+  });
 }
 
 // ----- Search V1 (Session 125 — Wheel 6) ----------------------------------
@@ -2156,24 +2385,113 @@ export interface CreatePlanNoteInput {
   verse_end?: number | null;
 }
 
+function localPlanNote(id: string, b: CreatePlanNoteInput, at: string): PlanNote {
+  return { id, plan_day: b.plan_day ?? null, day_date: b.day_date ?? null,
+    book_slug: b.book_slug ?? null, book_title: b.book_title ?? null, chapter: b.chapter ?? null,
+    verse_start: b.verse_start ?? null, verse_end: b.verse_end ?? null, body: b.body,
+    created_at: at, updated_at: at };
+}
+
 export function listPlanNotes(): Promise<{ notes: PlanNote[] }> {
-  return get<{ notes: PlanNote[] }>("/plan-notes", { timeoutMs: 15000 });
+  return outbox.cachedRead(
+    "/plan-notes",
+    () => get<{ notes: PlanNote[] }>("/plan-notes", { timeoutMs: 15000 }),
+    (data, ops) => {
+      let notes = data.notes.slice();
+      for (const op of ops) {
+        const at = new Date(op.queuedAt).toISOString();
+        if (op.kind === "plannote.del") notes = notes.filter((n) => n.id !== op.id);
+        if (op.kind === "plannote.add") notes.push(localPlanNote(op.id, op.body as CreatePlanNoteInput, at));
+        if (op.kind === "plannote.patch")
+          notes = notes.map((n) => (n.id === op.id ? { ...n, ...(op.body as object), updated_at: at } : n));
+      }
+      return { ...data, notes };
+    }
+  );
 }
 
 export function createPlanNote(input: CreatePlanNoteInput): Promise<PlanNote> {
-  return post<CreatePlanNoteInput, PlanNote>("/plan-notes", input);
+  const id = outbox.tempId();
+  return outbox.save<PlanNote>({
+    kind: "plannote.add", id, body: input,
+    send: () => post<CreatePlanNoteInput, PlanNote>("/plan-notes", input),
+    local: () => localPlanNote(id, input, new Date().toISOString()),
+  });
 }
 
-export function updatePlanNote(
+export async function updatePlanNote(
   id: string,
   input: { body?: string; verse_start?: number | null; verse_end?: number | null; clear_verses?: boolean },
 ): Promise<PlanNote> {
-  return patch<typeof input, PlanNote>(`/plan-notes/${encodeURIComponent(id)}`, input);
+  const at = new Date().toISOString();
+  // The screen swaps its whole row for what comes back, so the queued
+  // answer is the kept row with this edit laid over it.
+  const kept = (await outbox.keptRead<{ notes: PlanNote[] }>("/plan-notes"))?.notes ?? [];
+  const local = (x: string): PlanNote => {
+    const prev = kept.find((n) => n.id === x || n.id === id);
+    const { clear_verses, ...rest } = input;
+    const merged = { ...(prev ?? localPlanNote(x, { body: "" }, at)), ...rest, id: x, updated_at: at };
+    if (clear_verses) { merged.verse_start = null; merged.verse_end = null; }
+    return merged;
+  };
+  if (await outbox.foldIntoQueuedCreate(id, { merge: input as Record<string, unknown> })) {
+    const queued = (await outbox.pendingOps()).find((o) => o.id === id);
+    return queued ? localPlanNote(id, queued.body as CreatePlanNoteInput, at) : local(id);
+  }
+  const real = await outbox.resolveId(id);
+  return outbox.save<PlanNote>({
+    kind: "plannote.patch", id: real, body: input,
+    send: () => patch<typeof input, PlanNote>(`/plan-notes/${encodeURIComponent(real)}`, input),
+    local: () => local(real),
+  });
 }
 
-export function deletePlanNote(id: string): Promise<void> {
-  return del(`/plan-notes/${encodeURIComponent(id)}`);
+export async function deletePlanNote(id: string): Promise<void> {
+  if (await outbox.foldIntoQueuedCreate(id, "delete")) return;
+  const real = await outbox.resolveId(id);
+  return outbox.save<void>({
+    kind: "plannote.del", id: real,
+    send: () => del(`/plan-notes/${encodeURIComponent(real)}`),
+    local: () => undefined,
+  });
 }
+
+// ----- S577 outbox replay -------------------------------------------------
+
+outbox.setSender(
+  async (op) => {
+    const enc = encodeURIComponent(op.id);
+    switch (op.kind) {
+      case "highlight.put": return { realId: (await post<unknown, Highlight>("/highlights", op.body)).id };
+      case "highlight.del": return del(`/highlights/${enc}`);
+      case "labels.put": await put<unknown, HighlightLabelsResponse>("/highlights/labels", op.body); return;
+      case "bookmark.put": return { realId: (await post<unknown, Bookmark>("/bookmarks", op.body)).id };
+      case "bookmark.del": return del(`/bookmarks/${enc}`);
+      case "note.add": return { realId: (await post<unknown, NoteEntry>("/notes", op.body)).id };
+      case "note.patch": await patch<unknown, NoteEntry>(`/notes/${op.id}`, op.body); return;
+      case "note.del": return del(`/notes/${op.id}`);
+      case "journal.add": return { realId: (await post<unknown, JournalEntry>("/journal", op.body)).id };
+      case "journal.del": return del(`/journal/${enc}`);
+      case "plannote.add": return { realId: (await post<unknown, PlanNote>("/plan-notes", op.body)).id };
+      case "plannote.patch": await patch<unknown, PlanNote>(`/plan-notes/${enc}`, op.body); return;
+      case "plannote.del": return del(`/plan-notes/${enc}`);
+    }
+  },
+  // A create that may already have reached the server before the line dropped.
+  async (op) => {
+    const since = op.queuedAt - 5 * 60 * 1000;
+    const b = op.body as { body: string; verse_id?: number | null };
+    const fresh = (x: { body: string; created_at: string }) => x.body === b.body && Date.parse(x.created_at) >= since;
+    if (op.kind === "note.add")
+      return (await get<NotesResponse>("/notes")).notes.find((n) => fresh(n) && (n.verse_id ?? null) === (b.verse_id ?? null))?.id ?? null;
+    if (op.kind === "journal.add")
+      return (await get<{ entries: JournalEntry[] }>("/journal")).entries.find(fresh)?.id ?? null;
+    if (op.kind === "plannote.add")
+      return (await get<{ notes: PlanNote[] }>("/plan-notes")).notes.find(fresh)?.id ?? null;
+    return null;
+  }
+);
+outbox.wireOutboxTriggers();
 
 export interface StudyDocSummary {
   id: string;

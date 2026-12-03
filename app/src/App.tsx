@@ -51,6 +51,7 @@ import Psalm119 from "./routes/Psalm119";
 import psalm119Sheets from "./data/psalm119-sheets.json";
 import { applyCopyFormat, type CopyFormat } from "./lib/copyFormat";
 import SigninReminderModal from "./components/SigninReminderModal";
+import OutboxNotice from "./components/OutboxNotice";
 import LockedPartnerPrompt from "./components/LockedPartnerPrompt";
 import Journal from "./routes/Journal";
 import Plans from "./routes/Plans";
@@ -556,6 +557,7 @@ export default function App() {
         />
       ) : null}
       <SigninReminderModal pathname={pathname} onDone={() => setLandingDone(true)} />
+      <OutboxNotice />
     </>
   );
 
