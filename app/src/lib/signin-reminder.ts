@@ -30,7 +30,10 @@
  *   N  → show at most once per N hours, even across app launches.
  * Yoshi: change this single value to soften the cadence.
  */
-export const REMINDER_COOLDOWN_HOURS = 72; // S430 — was 0 (every launch); scripture-first pass softens to 3 days
+// S572 (Yoshi, Dec 3 2026, 1:14 PM): "it should prompt to sign in or create a
+// free account every time the app is oppened once". Back to 0 = once per app
+// open while signed out (S430 had softened it to once in 3 days).
+export const REMINDER_COOLDOWN_HOURS = 0;
 
 // Per-launch guard (cleared when the tab/app/webview session ends).
 const SESSION_FLAG = "rop_signin_reminder_shown_session";
@@ -40,7 +43,7 @@ const LAST_SHOWN_KEY = "rop_signin_reminder_last_shown_at";
 // reminder: the partner should meet scripture before they meet an ask.
 const LAUNCH_COUNT_KEY = "rop_launch_count";
 /** Seconds of reading before the reminder may appear in a launch (S430). */
-export const REMINDER_DELAY_SECONDS = 45;
+export const REMINDER_DELAY_SECONDS = 4; // S572 — was 45; the ask comes at the start of every open
 /** Seconds after the sacred-name choice before the ask on the FIRST launch (S572). */
 export const FIRST_LAUNCH_DELAY_SECONDS = 4;
 
