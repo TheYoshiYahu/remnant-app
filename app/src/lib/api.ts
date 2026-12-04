@@ -832,7 +832,21 @@ export function getChapter(
 ): Promise<ChapterDetail> {
   return get<ChapterDetail>(
     `/books/${encodeURIComponent(slug)}/chapters/${chapterNumber}`
-  );
+  ).then((d) => {
+    for (const v of d.verses ?? [])
+      verseMeta.set(v.id, { book_slug: d.book.slug, book_title: d.book.title,
+        chapter_number: d.chapter.chapter_number, verse_number: v.verse_number, verse_text: v.text });
+    return d;
+  });
+}
+
+// S578 — book/chapter/verse of every verse the reader has opened, so a
+// bookmark or highlight made with no signal can show in the Bookmarks
+// list and My Study before the server has joined it.
+interface VerseMeta { book_slug: string; book_title: string; chapter_number: number; verse_number: number; verse_text: string }
+const verseMeta = new Map<number, VerseMeta>();
+function verseRef(d?: VerseMeta): string | null {
+  return d ? `${d.book_title} ${d.chapter_number}:${d.verse_number}` : null;
 }
 
 /**
@@ -975,6 +989,7 @@ export function createOrReplaceHighlight(
     id,
     body,
     chapterKey: lastHighlightChapterKey,
+    display: verseMeta.get(body.verse_id),
     send: () => post<CreateHighlightRequest, Highlight>("/highlights", body),
     local: () => ({ id, verse_id: body.verse_id, color: body.color, style: body.style,
       word_start: body.word_start ?? null, word_end: body.word_end ?? null,
@@ -1498,6 +1513,7 @@ export function createOrReplaceBookmark(
   const id = outbox.tempId();
   return outbox.save<Bookmark>({
     kind: "bookmark.put", id, body, chapterKey: lastBookmarkChapterKey,
+    display: verseMeta.get(body.verse_id),
     send: () => post<CreateOrReplaceBookmarkRequest, Bookmark>("/bookmarks", body),
     local: () => localBookmark(id, body, Date.now()),
   });
@@ -1557,10 +1573,18 @@ function overlayBookmarkIndex(list: BookmarkIndexEntry[], ops: outbox.OutboxOp[]
     if (op.kind === "bookmark.del") out = out.filter((b) => b.id !== op.id);
     if (op.kind === "bookmark.put") {
       const b = op.body as CreateOrReplaceBookmarkRequest;
-      out = out.map((x) => x.verse_id === b.verse_id
-        ? { ...x, short_description: b.short_description ?? null, tags: b.tags ?? null,
-            color_tint: b.color_tint ?? null, updated_at: new Date(op.queuedAt).toISOString() }
-        : x);
+      const at = new Date(op.queuedAt).toISOString();
+      if (out.some((x) => x.verse_id === b.verse_id)) {
+        out = out.map((x) => x.verse_id === b.verse_id
+          ? { ...x, short_description: b.short_description ?? null, tags: b.tags ?? null,
+              color_tint: b.color_tint ?? null, updated_at: at }
+          : x);
+      } else if (op.display) {
+        // S578 — a bookmark on a new verse, made with no signal: newest first.
+        out.unshift({ id: op.id, verse_id: b.verse_id, ...(op.display as VerseMeta),
+          short_description: b.short_description ?? null, tags: b.tags ?? null,
+          color_tint: b.color_tint ?? null, created_at: at, updated_at: at });
+      }
     }
   }
   return out;
@@ -1606,20 +1630,20 @@ export function listNotes(): Promise<NotesResponse> {
   return outbox.cachedRead(
     "/notes",
     () => get<NotesResponse>("/notes"),
-    (data, ops) => ({ ...data, notes: overlayNotes(data.notes, ops, (id, b, at) => ({
+    (data, ops) => ({ ...data, notes: overlayNotes(data.notes, ops, (id, b, at, d) => ({
       id, verse_id: b.verse_id ?? null, chapter_id: null, title: null, body: b.body,
-      verse_ref: null, created_at: at, updated_at: at })) })
+      verse_ref: verseRef(d), created_at: at, updated_at: at })) })
   );
 }
 
 function overlayNotes<N extends { id: string; body: string; updated_at: string }>(
-  list: N[], ops: outbox.OutboxOp[], make: (id: string, b: CreateNoteRequest, at: string) => N
+  list: N[], ops: outbox.OutboxOp[], make: (id: string, b: CreateNoteRequest, at: string, d?: VerseMeta) => N
 ): N[] {
   let out = list.slice();
   for (const op of ops) {
     const at = new Date(op.queuedAt).toISOString();
     if (op.kind === "note.del") out = out.filter((n) => n.id !== op.id);
-    if (op.kind === "note.add") out.push(make(op.id, op.body as CreateNoteRequest, at));
+    if (op.kind === "note.add") out.push(make(op.id, op.body as CreateNoteRequest, at, op.display as VerseMeta | undefined));
     if (op.kind === "note.patch")
       out = out.map((n) => (n.id === op.id ? { ...n, ...(op.body as object), updated_at: at } : n));
   }
@@ -1628,27 +1652,23 @@ function overlayNotes<N extends { id: string; body: string; updated_at: string }
 
 /** Append a new entry to the partner's notepad. */
 export async function appendNote(body: CreateNoteRequest): Promise<NoteEntry> {
-  if (outbox.looksOffline()) {
-    // The free notepad's cap, checked against the last count the server gave.
-    const kept = await outbox.keptRead<StudyIndexResponse>("/study/index");
-    if (kept && kept.note_cap != null) {
-      const ops = await outbox.pendingOps(outbox.currentUserKey());
-      const n = kept.note_count
-        + ops.filter((o) => o.kind === "note.add").length
-        - ops.filter((o) => o.kind === "note.del").length;
-      if (n >= kept.note_cap)
+  const id = outbox.tempId();
+  const display = body.verse_id != null ? verseMeta.get(body.verse_id) : undefined;
+  return outbox.save<NoteEntry>({
+    kind: "note.add", id, body, display,
+    // With no signal the free notepad's cap is checked on the phone: the
+    // last count the server gave, plus every note made or removed since.
+    guard: async () => {
+      const kept = await outbox.keptOverlaid<StudyIndexResponse>("/study/index", overlayStudy);
+      if (kept && kept.note_cap != null && kept.note_count >= kept.note_cap)
         throw new Error(`API /notes → 403 The free notepad holds ${kept.note_cap} notes. ` +
           "Upgrade to Study Notes ($1.99/mo) for unlimited notes, collections, search, and export.");
-    }
-  }
-  const id = outbox.tempId();
-  return outbox.save<NoteEntry>({
-    kind: "note.add", id, body,
+    },
     send: () => post<CreateNoteRequest, NoteEntry>("/notes", body),
     local: () => {
       const at = new Date().toISOString();
       return { id, verse_id: body.verse_id ?? null, chapter_id: null, title: null,
-        body: body.body, verse_ref: null, created_at: at, updated_at: at };
+        body: body.body, verse_ref: verseRef(display), created_at: at, updated_at: at };
     },
   });
 }
@@ -1712,17 +1732,29 @@ export function getStudyIndex(): Promise<StudyIndexResponse> {
   return outbox.cachedRead(
     "/study/index",
     () => get<StudyIndexResponse>("/study/index"),
-    (data, ops) => {
-      const notes = overlayNotes(data.notes, ops, (id, b, at) => ({
-        id, verse_id: b.verse_id ?? null, title: null, body: b.body, tags: b.tags ?? null,
-        verse_ref: null, verse_text: null, book_slug: null, chapter_number: null,
-        verse_number: null, created_at: at, updated_at: at }));
-      let highlights = data.highlights.slice();
-      for (const op of ops) if (op.kind === "highlight.del") highlights = highlights.filter((h) => h.id !== op.id);
-      return { ...data, notes, highlights, bookmarks: overlayBookmarkIndex(data.bookmarks, ops),
-        note_count: notes.length };
-    }
+    overlayStudy
   );
+}
+
+function overlayStudy(data: StudyIndexResponse, ops: outbox.OutboxOp[]): StudyIndexResponse {
+  const notes = overlayNotes(data.notes, ops, (id, b, at, d) => ({
+    id, verse_id: b.verse_id ?? null, title: null, body: b.body, tags: b.tags ?? null,
+    verse_ref: verseRef(d), verse_text: d?.verse_text ?? null, book_slug: d?.book_slug ?? null,
+    chapter_number: d?.chapter_number ?? null, verse_number: d?.verse_number ?? null,
+    created_at: at, updated_at: at }));
+  let highlights = data.highlights.slice();
+  for (const op of ops) {
+    if (op.kind === "highlight.del") highlights = highlights.filter((h) => h.id !== op.id);
+    // S578 — a highlight made with no signal shows in My Study too.
+    if (op.kind === "highlight.put" && op.display) {
+      const b = op.body as CreateHighlightRequest;
+      highlights = highlights.filter((h) => !sameMark(h, b as unknown as Highlight));
+      highlights.push({ id: op.id, verse_id: b.verse_id, color: b.color, style: b.style,
+        ...(op.display as VerseMeta), created_at: new Date(op.queuedAt).toISOString() });
+    }
+  }
+  return { ...data, notes, highlights, bookmarks: overlayBookmarkIndex(data.bookmarks, ops),
+    note_count: notes.length };
 }
 
 /** Edit a note's body and/or tags — Study Notes tier ($1.99+). */

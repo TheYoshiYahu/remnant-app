@@ -10,6 +10,7 @@ import { getSubscriptionMe } from "../api";
 import { loadStoredNativeToken } from "../native-auth";
 import { hasJwtCookie } from "../display-prefs-sync";
 import { isPlanEntitled, isTeacherEntitled } from "./plan-lock";
+import { clearMeSnapshot, isUnreachableError, readOfflineMe, saveMeSnapshot } from "../offlineEntitlement";
 
 export interface Entitlement {
   loading: boolean;
@@ -33,6 +34,7 @@ export function useEntitlement(): Entitlement {
       getSubscriptionMe()
         .then((me) => {
           if (cancelled) return;
+          saveMeSnapshot(me);
           setEnt({
             loading: false,
             signedIn,
@@ -40,8 +42,21 @@ export function useEntitlement(): Entitlement {
             teacher: isTeacherEntitled(me.status, me.tier),
           });
         })
-        .catch(() => {
-          if (!cancelled) setEnt({ loading: false, signedIn, partner: false, teacher: false });
+        .catch((err) => {
+          if (cancelled) return;
+          // S578 — no signal: stand on the last confirmed membership while it
+          // is inside the offline grace (lib/offlineEntitlement.ts), the same
+          // as the reader does, so a partner's plan and notes open offline.
+          // The server answering "no session" is not offline: forget it.
+          let me = null;
+          if (isUnreachableError(err)) me = readOfflineMe();
+          else clearMeSnapshot();
+          setEnt({
+            loading: false,
+            signedIn,
+            partner: me ? isPlanEntitled(me.status) : false,
+            teacher: me ? isTeacherEntitled(me.status, me.tier) : false,
+          });
         });
     });
     return () => {

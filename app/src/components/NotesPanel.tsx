@@ -136,7 +136,9 @@ export default function NotesPanel({
       textareaRef.current?.focus();
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "Couldn't save the note — try again."
+        e instanceof Error
+          ? e.message.replace(/^API \S+ → \d{3}\s*/, "")
+          : "Couldn't save the note — try again."
       );
       setSaving(false);
     }

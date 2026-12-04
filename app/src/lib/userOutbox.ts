@@ -63,6 +63,9 @@ export interface OutboxOp {
   queuedAt: number;
   /** True when the request was sent and lost — the server may already hold it. */
   maybeSent?: boolean;
+  /** S578 — what a list needs to show a mark made with no signal (book,
+   *  chapter, verse number, verse text). Kept on the phone, never sent. */
+  display?: unknown;
 }
 
 // ----- who is signed in --------------------------------------------------
@@ -277,6 +280,17 @@ function structuredCloneSafe<T>(v: T): T {
   }
 }
 
+/** S578 — last kept copy of a read with the reader's own saves laid over
+ *  it, no network. */
+export async function keptOverlaid<T>(path: string, overlay: (data: T, ops: OutboxOp[]) => T): Promise<T | undefined> {
+  const user = currentUserKey();
+  if (!user) return undefined;
+  const kept = await getKept<T>(user, path);
+  if (kept === undefined) return undefined;
+  const ops = [...appliedOps(user).filter((o) => o.queuedAt > kept.at), ...(await pendingOps(user))];
+  return ops.length ? overlay(structuredCloneSafe(kept.data), ops) : kept.data;
+}
+
 /** Last kept copy of a read, no network. */
 export async function keptRead<T>(path: string): Promise<T | undefined> {
   const user = currentUserKey();
@@ -290,6 +304,10 @@ export interface SaveSpec<T> {
   id: string;
   body?: unknown;
   chapterKey?: string;
+  display?: unknown;
+  /** S578 — checked only when the save is about to be queued (no signal);
+   *  throwing refuses the save on the phone and nothing is queued. */
+  guard?: () => Promise<void>;
   send: () => Promise<T>;
   /** What the screen gets back when the save is only queued. */
   local: () => T;
@@ -298,16 +316,19 @@ export interface SaveSpec<T> {
 export async function save<T>(spec: SaveSpec<T>): Promise<T> {
   const user = currentUserKey();
   if (!user) return spec.send();
-  const queue = (maybeSent: boolean) =>
-    addOp({
+  const queue = async (maybeSent: boolean) => {
+    if (spec.guard) await spec.guard();
+    return addOp({
       user,
       kind: spec.kind,
       id: spec.id,
       body: spec.body,
       chapterKey: spec.chapterKey,
+      display: spec.display,
       queuedAt: Date.now(),
       maybeSent,
     }).then(() => spec.local());
+  };
   if (looksOffline()) return queue(false);
   // Keep order: anything older goes first.
   await flushOutbox();
@@ -316,7 +337,7 @@ export async function save<T>(spec: SaveSpec<T>): Promise<T> {
     const r = await spec.send();
     const realId = (r as { id?: unknown } | undefined)?.id;
     recordApplied({ user, kind: spec.kind, id: typeof realId === "string" ? realId : spec.id,
-      body: spec.body, chapterKey: spec.chapterKey, queuedAt: Date.now() });
+      body: spec.body, chapterKey: spec.chapterKey, display: spec.display, queuedAt: Date.now() });
     return r;
   } catch (e) {
     if (!isNetworkError(e)) throw e;
